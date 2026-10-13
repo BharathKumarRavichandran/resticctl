@@ -43,7 +43,7 @@ func TestGroupBackupRunsProfilesInOrderAndContinues(t *testing.T) {
 	runner := &groupRunner{fail: map[int]error{1: errors.New("backup failed")}}
 	var output bytes.Buffer
 	cli := newTestCommandLine(&output, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return runner, nil }
+	cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
 
 	status, err := cli.run(context.Background(), []string{"group", "backup", "daily", "--dry-run", "--config-dir", directory})
 	if status != 1 || err == nil || !strings.Contains(err.Error(), "profile home") {
@@ -119,7 +119,7 @@ func TestGroupBackupStopsAfterFailureByDefault(t *testing.T) {
 	writeCLIGroup(t, directory, `{"profiles":["home","databases"]}`)
 	runner := &groupRunner{fail: map[int]error{1: errors.New("backup failed")}}
 	cli := newTestCommandLine(io.Discard, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return runner, nil }
+	cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
 
 	status, err := cli.run(context.Background(), []string{"group", "backup", "daily", "--dry-run", "--config-dir", directory})
 	if status != 1 || err == nil || runner.runs != 1 {
@@ -134,7 +134,7 @@ func TestGroupStopsAfterCancellationDespiteContinueOnError(t *testing.T) {
 	writeCLIGroup(t, directory, `{"profiles":["home","databases"],"continue_on_error":true}`)
 	runner := &groupRunner{fail: map[int]error{1: context.Canceled}}
 	cli := newTestCommandLine(io.Discard, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return runner, nil }
+	cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
 
 	status, err := cli.run(context.Background(), []string{"group", "backup", "daily", "--dry-run", "--config-dir", directory})
 	if status != 1 || !errors.Is(err, context.Canceled) || runner.runs != 1 {
@@ -149,7 +149,7 @@ func TestGroupCheckRecordsMemberAndAggregateStatus(t *testing.T) {
 	writeCLIGroup(t, directory, `{"profiles":["home","databases"]}`)
 	runner := &groupRunner{}
 	cli := newTestCommandLine(io.Discard, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return runner, nil }
+	cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
 
 	statusCode, err := cli.run(context.Background(), []string{"group", "check", "daily", "--config-dir", directory})
 	if statusCode != 0 || err != nil {
@@ -180,7 +180,7 @@ func TestGroupActionCannotOverlapMemberAction(t *testing.T) {
 	}
 	defer member.Finish(nil, time.Now())
 	cli := newTestCommandLine(io.Discard, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return &groupRunner{}, nil }
+	cli.service.NewRunner = func() (app.Runner, error) { return &groupRunner{}, nil }
 
 	statusCode, err := cli.run(context.Background(), []string{"group", "check", "daily", "--config-dir", directory})
 	if statusCode != 1 || !errors.Is(err, runstatus.ErrLocked) {
@@ -209,7 +209,7 @@ func TestScheduledGroupActionRunsMembersAndRecordsStatus(t *testing.T) {
 	}
 	runner := &groupRunner{}
 	cli := newTestCommandLine(io.Discard, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return runner, nil }
+	cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
 	cli.newScheduleManager = func() schedule.Manager { return manager }
 
 	statusCode, err := cli.run(context.Background(), []string{"schedule", "run", "daily", "--group", "--action", "check", "--config-dir", directory})
@@ -255,7 +255,7 @@ func TestGroupValidateLoadsEveryMemberBeforeExecution(t *testing.T) {
 	writeCLIGroup(t, directory, `{"profiles":["home","missing"]}`)
 	runner := &groupRunner{}
 	cli := newTestCommandLine(io.Discard, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return runner, nil }
+	cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
 
 	status, err := cli.run(context.Background(), []string{"group", "backup", "daily", "--config-dir", directory})
 	if status != 1 || err == nil || !strings.Contains(err.Error(), "invalid profile missing") || runner.runs != 0 {
@@ -314,7 +314,7 @@ func TestGroupActionDryRunUsesEffectiveArguments(t *testing.T) {
 		{"global overridden", "backup", profile.Profile{ResticArgs: []string{"--dry-run"}, Commands: map[string]profile.ResticCommand{"backup": {Args: []string{"--dry-run=false"}}}}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := groupActionDryRun(test.profile, test.action); got != test.want {
+			if got := test.profile.CommandDryRun(test.action); got != test.want {
 				t.Fatalf("dry run = %v, want %v", got, test.want)
 			}
 		})
@@ -350,7 +350,7 @@ func TestScheduledGroupRejectsGlobalDryRunWithoutRecordingSuccess(t *testing.T) 
 	}
 	runner := &groupRunner{}
 	cli := newTestCommandLine(io.Discard, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return runner, nil }
+	cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
 	cli.newScheduleManager = func() schedule.Manager { return manager }
 	code, err := cli.run(context.Background(), []string{"schedule", "run", "daily", "--group", "--config-dir", directory})
 	if code != 1 || err == nil || !strings.Contains(err.Error(), "configured Restic dry-run") {
@@ -387,7 +387,7 @@ func TestGroupCheckDoesNotRequireDumpExecutable(t *testing.T) {
 	writeCLIGroup(t, directory, `{"profiles":["home"]}`)
 	runner := &groupRunner{}
 	cli := newTestCommandLine(io.Discard, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return runner, nil }
+	cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
 	code, err := cli.run(context.Background(), []string{"--config-dir", directory, "group", "check", "daily"})
 	if code != 0 || err != nil {
 		t.Fatalf("check code=%d error=%v", code, err)
@@ -421,7 +421,7 @@ func TestScheduledGroupRejectsStdinOnlyMember(t *testing.T) {
 	}
 	runner := &groupRunner{}
 	cli := newTestCommandLine(io.Discard, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return runner, nil }
+	cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
 	cli.newScheduleManager = func() schedule.Manager { return manager }
 	code, err := cli.run(context.Background(), []string{"--config-dir", directory, "schedule", "run", "daily", "--group"})
 	if code == 0 || err == nil || !strings.Contains(err.Error(), "stream.command") {
@@ -433,4 +433,8 @@ func TestScheduledGroupRejectsStdinOnlyMember(t *testing.T) {
 	if _, err := runstatus.LoadGroupAction(directory, "daily", schedule.ActionBackup); !errors.Is(err, runstatus.ErrNotRecorded) {
 		t.Fatalf("status recorded: %v", err)
 	}
+}
+
+func (runner *groupRunner) RunWithResult(ctx context.Context, config restic.Config, arguments []string, cwd string) (restic.Result, error) {
+	return restic.Result{}, runner.Run(ctx, config, arguments, cwd)
 }

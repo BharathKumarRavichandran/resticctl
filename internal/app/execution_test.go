@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	managedaction "resticctl/internal/action"
 	"resticctl/internal/profile"
 	"resticctl/internal/restic"
 	"resticctl/internal/runstatus"
@@ -37,7 +39,7 @@ func TestConfiguredBackupDryRunIsNotRecorded(t *testing.T) {
 				backupProfile.BackupArgs = test.args
 			}
 			runner := &recordingRunner{}
-			err := RunBackup(context.Background(), func() (Runner, error) { return runner, nil }, directory, backupProfile, false, io.Discard, time.Now)
+			err := NewService(func() (Runner, error) { return runner, nil }, time.Now).RunBackup(context.Background(), directory, backupProfile, false, io.Discard)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -56,7 +58,7 @@ func TestRawDryRunSpellingsAreNotRecorded(t *testing.T) {
 		t.Run(argument, func(t *testing.T) {
 			directory := t.TempDir()
 			runner := &recordingRunner{}
-			err := RunRecordedRestic(context.Background(), func() (Runner, error) { return runner, nil }, directory, profile.Profile{Name: "example"}, "forget", []string{argument}, time.Now, io.Discard)
+			err := NewService(func() (Runner, error) { return runner, nil }, time.Now).RunRecordedRestic(context.Background(), directory, profile.Profile{Name: "example"}, "forget", []string{argument}, io.Discard)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -77,7 +79,7 @@ func TestConfiguredDryRunForOtherActionsIsNotRecorded(t *testing.T) {
 			name: "forget arguments", command: schedule.ActionForget,
 			profile: profile.Profile{Name: "example", ForgetArgs: []string{"-n"}},
 			run: func(ctx context.Context, factory RunnerFactory, directory string, configured profile.Profile) error {
-				return RunForget(ctx, factory, directory, configured, false, false, time.Now)
+				return NewService(factory, time.Now).RunForget(ctx, directory, configured, false, false)
 			},
 		},
 		{
@@ -86,7 +88,7 @@ func TestConfiguredDryRunForOtherActionsIsNotRecorded(t *testing.T) {
 				"copy": {Args: []string{"--dry-run=true"}},
 			}},
 			run: func(ctx context.Context, factory RunnerFactory, directory string, configured profile.Profile) error {
-				return RunRecordedRestic(ctx, factory, directory, configured, schedule.ActionCopy, nil, time.Now, io.Discard)
+				return NewService(factory, time.Now).RunRecordedRestic(ctx, directory, configured, schedule.ActionCopy, nil, io.Discard)
 			},
 		},
 	}
@@ -110,7 +112,10 @@ type concurrentScheduleExecutor struct {
 	crontab []byte
 }
 
-type warningCopyRunner struct{ recordingRunner }
+type warningCopyRunner struct {
+	recordingRunner
+	failure error
+}
 
 func (runner *warningCopyRunner) Copy(ctx context.Context, config restic.CopyConfig, arguments []string) error {
 	if err := runner.recordingRunner.Copy(ctx, config, arguments); err != nil {
@@ -119,7 +124,114 @@ func (runner *warningCopyRunner) Copy(ctx context.Context, config restic.CopyCon
 	if config.Destination.Repository == "local:warning" {
 		return &restic.ExitError{Code: 3}
 	}
+	if config.Destination.Repository == "local:failed" {
+		return runner.failure
+	}
 	return nil
+}
+
+func TestCopyBatchReportsOneLifecycle(t *testing.T) {
+	for _, scheduled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("scheduled=%t", scheduled), func(t *testing.T) {
+			directory := t.TempDir()
+			configured := profile.Profile{
+				Name: "example", Monitoring: profile.Monitoring{WarningPolicy: "warning"},
+				Copies: map[string]profile.CopyTarget{
+					"first":  {Repository: "local:warning"},
+					"second": {Repository: "local:healthy"},
+				},
+			}
+			var events []capturedMonitoringEvent
+			service := NewService(func() (Runner, error) { return &warningCopyRunner{}, nil }, time.Now)
+			service.NewReporter = func(profile.Profile, io.Writer) Reporter { return capturingReporter{events: &events} }
+			if scheduled {
+				manager := schedule.NewManager(schedule.WithExecutor(&concurrentScheduleExecutor{}), schedule.WithPlatform("linux", 1000))
+				if _, err := manager.InstallAction(context.Background(), directory, configured.Name, "copy", "@daily", schedule.BackendCron, filepath.Join(directory, "resticctl"), false, false); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := service.ScheduledRun(context.Background(), manager, directory, configured, "copy", io.Discard); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := service.RunAction(context.Background(), directory, configured, "copy", false, false, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			if len(events) != 4 {
+				t.Fatalf("got %d monitoring events, want one aggregate lifecycle (4 events): %+v", len(events), events)
+			}
+			for _, event := range events {
+				if event.status.TargetType == "copy" {
+					t.Fatalf("nested target emitted an aggregate notification: %+v", event)
+				}
+			}
+			if events[0].phase != "send-before" || events[1].phase != "warning" || events[2].phase != "send-after" || events[3].phase != "send-finally" || events[3].status.State != "warning" {
+				t.Fatalf("wrong aggregate lifecycle: %+v", events)
+			}
+			for _, name := range configured.CopyTargetNames() {
+				status, err := runstatus.LoadCopyTarget(directory, configured.Name, name)
+				if err != nil || status.Warning != (name == "first") {
+					t.Fatalf("target %s status=%+v error=%v", name, status, err)
+				}
+			}
+		})
+	}
+}
+
+func TestCopyBatchFailureRecordsTargetsAndReleasesProfileLock(t *testing.T) {
+	directory := t.TempDir()
+	failure := errors.New("copy failed")
+	runner := &warningCopyRunner{failure: failure}
+	configured := profile.Profile{
+		Name: "example", Monitoring: profile.Monitoring{WarningPolicy: "warning", HistoryLimit: 2},
+		Copies: map[string]profile.CopyTarget{
+			"first": {Repository: "local:warning"}, "second": {Repository: "local:failed"},
+		},
+	}
+	var events []capturedMonitoringEvent
+	service := NewService(func() (Runner, error) { return runner, nil }, time.Now)
+	service.NewReporter = func(profile.Profile, io.Writer) Reporter { return capturingReporter{events: &events} }
+	if err := service.RunAction(context.Background(), directory, configured, "copy", false, false, io.Discard); !errors.Is(err, failure) {
+		t.Fatalf("batch error=%v", err)
+	}
+	if len(events) != 4 || events[2].phase != "send-after-fail" || events[3].phase != "send-finally" || events[3].status.State != "failed" || !events[3].status.Warning {
+		t.Fatalf("wrong aggregate failure lifecycle: %+v", events)
+	}
+	for _, name := range configured.CopyTargetNames() {
+		history, err := runstatus.LoadCopyTargetHistory(directory, configured.Name, name)
+		if err != nil || len(history) != 1 {
+			t.Fatalf("target %s history=%+v error=%v", name, history, err)
+		}
+		want := "warning"
+		if name == "second" {
+			want = "failed"
+		}
+		if history[0].State != want {
+			t.Fatalf("target %s state=%s, want %s", name, history[0].State, want)
+		}
+	}
+	if err := runstatus.WithProfileLock(context.Background(), directory, configured.Name, func() error { return nil }); err != nil {
+		t.Fatalf("batch leaked profile lock: %v", err)
+	}
+}
+
+func TestRunActionRejectsUnsupportedOptions(t *testing.T) {
+	for _, test := range []struct {
+		action        string
+		dryRun, prune bool
+	}{{"check", true, false}, {"backup", false, true}, {"copy", false, true}, {"prune", false, true}} {
+		t.Run(test.action, func(t *testing.T) {
+			called := false
+			service := NewService(func() (Runner, error) { called = true; return &recordingRunner{}, nil }, time.Now)
+			if err := service.RunAction(context.Background(), t.TempDir(), profile.Profile{Name: "example"}, test.action, test.dryRun, test.prune, io.Discard); err == nil || called {
+				t.Fatalf("unsupported options reached execution: called=%t error=%v", called, err)
+			}
+			if test.action == "check" {
+				configured := profile.Profile{Name: "example", CheckArgs: []string{"--dry-run"}}
+				if err := service.RunCheck(context.Background(), t.TempDir(), configured); err == nil || called {
+					t.Fatalf("configured unsupported dry run reached execution: called=%t error=%v", called, err)
+				}
+			}
+		})
+	}
 }
 
 func TestScheduledCopyPreservesTargetWarningsAndHistoryLimit(t *testing.T) {
@@ -140,7 +252,7 @@ func TestScheduledCopyPreservesTargetWarningsAndHistoryLimit(t *testing.T) {
 			}
 			runner := &warningCopyRunner{}
 			for range 3 {
-				if _, err := ScheduledRun(context.Background(), func() (Runner, error) { return runner, nil }, manager, directory, value, schedule.ActionCopy, time.Now, io.Discard); err != nil {
+				if _, err := NewService(func() (Runner, error) { return runner, nil }, time.Now).ScheduledRun(context.Background(), manager, directory, value, schedule.ActionCopy, io.Discard); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -241,7 +353,7 @@ func TestScheduledCatchUpRechecksDueStateAfterWaitingForLock(t *testing.T) {
 	}, 2)
 	for range 2 {
 		go func() {
-			due, runErr := ScheduledRun(context.Background(), factory, manager, directory, backupProfile, schedule.ActionBackup, func() time.Time { return runAt }, io.Discard)
+			due, runErr := NewService(factory, func() time.Time { return runAt }).ScheduledRun(context.Background(), manager, directory, backupProfile, schedule.ActionBackup, io.Discard)
 			results <- struct {
 				due bool
 				err error
@@ -290,7 +402,7 @@ func TestRawDryRunOverridesAreRecordedAccordingToEffectiveArguments(t *testing.T
 			directory := t.TempDir()
 			backupProfile := profile.Profile{Name: "example", Commands: map[string]profile.ResticCommand{"forget": {Args: test.configured}}}
 			factory := func() (Runner, error) { return &recordingRunner{}, nil }
-			if err := RunRecordedRestic(context.Background(), factory, directory, backupProfile, "forget", test.arguments, time.Now, io.Discard); err != nil {
+			if err := NewService(factory, time.Now).RunRecordedRestic(context.Background(), directory, backupProfile, "forget", test.arguments, io.Discard); err != nil {
 				t.Fatal(err)
 			}
 			_, err := runstatus.LoadAction(directory, "example", "forget")
@@ -308,7 +420,7 @@ func TestGlobalDryRunIsNotRecorded(t *testing.T) {
 	directory := t.TempDir()
 	backupProfile := profile.Profile{Name: "example", ResticArgs: []string{"--dry-run"}, BackupPaths: []string{t.TempDir()}}
 	factory := func() (Runner, error) { return &recordingRunner{}, nil }
-	if err := RunBackup(context.Background(), factory, directory, backupProfile, false, io.Discard, time.Now); err != nil {
+	if err := NewService(factory, time.Now).RunBackup(context.Background(), directory, backupProfile, false, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := runstatus.Load(directory, "example"); !errors.Is(err, runstatus.ErrNotRecorded) {
@@ -331,12 +443,11 @@ func TestScheduledCopyChecksRemoteDestinations(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy := &remotePolicyRecorder{}
-	original := newPolicyRunner
-	newPolicyRunner = func() policyRunner { return policy }
-	t.Cleanup(func() { newPolicyRunner = original })
 	backupProfile := profile.Profile{Name: "example", Repository: "/local/source", Copies: map[string]profile.CopyTarget{"remote": {Repository: "s3:bucket"}}}
 	factory := func() (Runner, error) { return &recordingRunner{}, nil }
-	if _, err := ScheduledRun(context.Background(), factory, manager, directory, backupProfile, "copy", time.Now, io.Discard); err != nil {
+	service := NewService(factory, time.Now)
+	service.Policy = policy
+	if _, err := service.ScheduledRun(context.Background(), manager, directory, backupProfile, "copy", io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if !policy.remote {
@@ -356,34 +467,55 @@ func (policy *scheduledPolicyRecorder) Run(ctx context.Context, _ profile.Runtim
 
 func TestMemberWorkflowsPreserveScheduledPolicy(t *testing.T) {
 	policy := &scheduledPolicyRecorder{}
-	original := newPolicyRunner
-	newPolicyRunner = func() policyRunner { return policy }
-	t.Cleanup(func() { newPolicyRunner = original })
 	p := profile.Profile{Name: "example", Runtime: profile.Runtime{RequireACPower: true}, BackupPaths: []string{t.TempDir()}, ForgetArgs: []string{"--keep-last", "1"}, Copies: map[string]profile.CopyTarget{"target": {Repository: "local:target"}}}
 	for _, action := range []string{"backup", "forget", "check", "prune", "copy"} {
 		t.Run(action, func(t *testing.T) {
 			directory := t.TempDir()
 			runner := &recordingRunner{}
 			factory := func() (Runner, error) { return runner, nil }
+			service := NewService(factory, time.Now)
+			service.Policy = policy
 			ctx := WithScheduledExecution(context.Background())
 			var err error
 			switch action {
 			case "backup":
-				err = RunBackup(ctx, factory, directory, p, false, io.Discard, time.Now)
+				err = service.RunBackup(ctx, directory, p, false, io.Discard)
 			case "forget":
-				err = RunForget(ctx, factory, directory, p, false, false, time.Now)
+				err = service.RunForget(ctx, directory, p, false, false)
 			case "check":
-				err = RunCheck(ctx, factory, directory, p, time.Now)
+				err = service.RunCheck(ctx, directory, p)
 			case "prune":
-				err = RunRecordedRestic(ctx, factory, directory, p, action, nil, time.Now, io.Discard)
+				err = service.RunRecordedRestic(ctx, directory, p, action, nil, io.Discard)
 			case "copy":
-				err = RunCopy(ctx, factory, directory, p, "target", false, io.Discard, time.Now)
+				err = service.RunCopy(ctx, directory, p, "target", false, io.Discard)
 			}
 			if err == nil || !policy.scheduled {
 				t.Fatalf("scheduled policy ignored: %v", err)
 			}
 			if len(runner.runs) != 0 {
 				t.Fatal("blocked scheduled workflow invoked Restic")
+			}
+		})
+	}
+}
+
+func TestManagedActionCatalogHasExecutableWorkflows(t *testing.T) {
+	for _, action := range managedaction.All() {
+		t.Run(string(action), func(t *testing.T) {
+			t.Parallel()
+			directory := t.TempDir()
+			runner := &recordingRunner{}
+			service := NewService(func() (Runner, error) { return runner, nil }, time.Now)
+			configured := profile.Profile{Name: "example", BackupPaths: []string{t.TempDir()}, ForgetArgs: []string{"--keep-last", "1"}, Copies: map[string]profile.CopyTarget{"offsite": {Repository: "local:destination"}}}
+			if err := service.RunAction(context.Background(), directory, configured, string(action), false, false, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			if len(runner.runs) != 1 || runner.runs[0].arguments[0] != string(action) {
+				t.Fatalf("action=%s runs=%v", action, runner.runs)
+			}
+			status, err := runstatus.LoadAction(directory, configured.Name, string(action))
+			if err != nil || status.State != "succeeded" {
+				t.Fatalf("status=%+v error=%v", status, err)
 			}
 		})
 	}

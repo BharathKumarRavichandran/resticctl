@@ -13,6 +13,7 @@ import (
 	"time"
 
 	managedaction "resticctl/internal/action"
+	"resticctl/internal/target"
 )
 
 type execution struct {
@@ -362,7 +363,7 @@ func TestLoadActionValidatesAllExpressionsAndLegacyActivationDefaults(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := statePath(directory, "example", ActionBackup)
+	path := statePath(directory, target.ForProfile("example"), ActionBackup)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -467,7 +468,7 @@ func TestRemoveLaunchdScheduleAlreadyUnloaded(t *testing.T) {
 	if err := manager.Remove(context.Background(), directory, "mac"); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{state.JobFile, statePath(directory, "mac", ActionBackup)} {
+	for _, path := range []string{state.JobFile, statePath(directory, target.ForProfile("mac"), ActionBackup)} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("schedule file still exists at %s: %v", path, err)
 		}
@@ -860,7 +861,7 @@ func TestWindowsDryRunRendersEveryScheduledActionWithoutChanges(t *testing.T) {
 			if len(executor.executions) != 0 {
 				t.Fatalf("dry run executed commands: %#v", executor.executions)
 			}
-			if _, err := os.Stat(statePath(directory, "example", action)); !errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(statePath(directory, target.ForProfile("example"), action)); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("dry run wrote state: %v", err)
 			}
 		})

@@ -63,3 +63,7 @@ func (runner *recordingRunner) RunDatabase(_ context.Context, _ []string, _ map[
 type errorWriter struct{ err error }
 
 func (writer errorWriter) Write([]byte) (int, error) { return 0, writer.err }
+
+func (runner *recordingRunner) RunWithResult(ctx context.Context, config restic.Config, arguments []string, cwd string) (restic.Result, error) {
+	return restic.Result{}, runner.Run(ctx, config, arguments, cwd)
+}

@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"resticctl/internal/target"
 )
 
 func TestRecorderPersistsSuccessfulRun(t *testing.T) {
@@ -35,7 +37,7 @@ func TestRecorderPersistsSuccessfulRun(t *testing.T) {
 	if finished.State != "succeeded" || finished.DurationMS != 1500 || finished.FinishedAt == nil {
 		t.Fatalf("finished status = %#v", finished)
 	}
-	info, err := os.Stat(filepath.Join(directory, "status", statusKey("example", "backup")+".json"))
+	info, err := os.Stat(filepath.Join(directory, "status", statusKey(target.ForProfile("example"), "backup")+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +440,11 @@ func TestStatusRejectsTargetIdentityMismatch(t *testing.T) {
 		if err := recorder.Finish(nil, now.Add(time.Second)); err != nil {
 			t.Fatal(err)
 		}
-		path := filepath.Join(directory, "status", statusKey(name, "backup")+".json")
+		identity, err := target.ParseKey(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(directory, "status", statusKey(identity, "backup")+".json")
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)

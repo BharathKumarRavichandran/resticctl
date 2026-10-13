@@ -2,6 +2,7 @@ package databasebackup
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -145,8 +146,8 @@ func TestProviders(t *testing.T) {
 		SQLServerDatabases:  []profile.SQLServerDatabase{{Name: "sqlserver"}},
 	}
 	providers := Providers(backupProfile)
-	if len(providers) != DatabaseCount(backupProfile) {
-		t.Fatalf("len(Providers()) = %d, DatabaseCount() = %d", len(providers), DatabaseCount(backupProfile))
+	if len(providers) != backupProfile.DatabaseCount() {
+		t.Fatalf("len(Providers()) = %d, DatabaseCount() = %d", len(providers), backupProfile.DatabaseCount())
 	}
 	wantNames := []string{"sqlite", "postgres", "mongo", "mysql", "sqlserver"}
 	for index, want := range wantNames {
@@ -478,4 +479,57 @@ func containsSequence(values, sequence []string) bool {
 		}
 	}
 	return false
+}
+
+func TestProvidersPublishDeclaredArtifacts(t *testing.T) {
+	directory := t.TempDir()
+	sqlitePath := filepath.Join(directory, "source.sqlite3")
+	database, err := sql.Open("sqlite", sqlitePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec("CREATE TABLE items (value TEXT)"); err != nil {
+		database.Close()
+		t.Fatal(err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+	configured := profile.Profile{
+		SQLiteDatabases:     []profile.SQLiteDatabase{{Name: "sqlite", Path: sqlitePath}},
+		PostgreSQLDatabases: []profile.PostgreSQLDatabase{{Name: "postgres", Database: "application", Executable: "pg_dump", Globals: true, GlobalsExecutable: "pg_dumpall", TablePatterns: []string{"items"}}},
+		MongoDBDatabases:    []profile.MongoDBDatabase{{Name: "mongo", Database: "application", Executable: "mongodump", Collection: "items"}},
+		MySQLDatabases:      []profile.MySQLDatabase{{Name: "mysql", Database: "application", Executable: "mysqldump", Tables: []string{"items"}}},
+		SQLServerDatabases:  []profile.SQLServerDatabase{{Name: "sqlserver", Database: "application", Executable: "sqlcmd", BackupDirectory: protectedTempDir(t)}},
+	}
+	sources := configured.DatabaseBackups()
+	providers := Providers(configured)
+	if len(providers) != len(sources) {
+		t.Fatalf("provider catalog omitted a database: providers=%d sources=%d", len(providers), len(sources))
+	}
+	for index, provider := range providers {
+		t.Run(provider.Name(), func(t *testing.T) {
+			staging := t.TempDir()
+			var runner Runner = &fakeRunner{}
+			if sources[index].ProviderName() == "sqlserver" {
+				runner = &sqlServerRunner{}
+			}
+			if err := provider.Stage(context.Background(), runner, staging, nil); err != nil {
+				t.Fatal(err)
+			}
+			entries, err := os.ReadDir(filepath.Join(staging, "databases"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var published []string
+			for _, entry := range entries {
+				published = append(published, entry.Name())
+			}
+			declared := sources[index].ArtifactNames().All()
+			slices.Sort(declared)
+			if !slices.Equal(published, declared) {
+				t.Fatalf("published=%v declared=%v", published, declared)
+			}
+		})
+	}
 }

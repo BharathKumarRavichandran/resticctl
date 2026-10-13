@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"resticctl/internal/app"
 	"resticctl/internal/profile"
 )
 
@@ -54,7 +53,7 @@ func (cli *commandLine) migrateSyncCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return app.RunCopy(command.Context(), cli.newRunner, configDir, value, arguments[1], false, cli.stdout, cli.now)
+			return cli.service.RunCopy(command.Context(), configDir, value, arguments[1], false, cli.stdout)
 		}),
 	}
 }
@@ -69,7 +68,7 @@ func (cli *commandLine) migrateVerifyCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return app.VerifyMigration(command.Context(), cli.newRunner, configDir, value, arguments[1], testRestore, cli.stdout)
+			return cli.service.VerifyMigration(command.Context(), configDir, value, arguments[1], testRestore, cli.stdout)
 		}),
 	}
 	command.Flags().BoolVar(&testRestore, "test-restore", false, "restore and verify one copied snapshot in a temporary directory")
@@ -89,7 +88,7 @@ func (cli *commandLine) migrateCutoverCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			rollback, err := app.CutoverMigration(command.Context(), cli.newRunner, configDir, profile.Dir(configDir), arguments[0], arguments[1], testRestore, cli.stdout)
+			rollback, err := cli.service.CutoverMigration(command.Context(), configDir, profile.Dir(configDir), arguments[0], arguments[1], testRestore, cli.stdout)
 			if err != nil {
 				return err
 			}

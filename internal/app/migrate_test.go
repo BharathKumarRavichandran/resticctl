@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"resticctl/internal/profile"
 	"resticctl/internal/restic"
@@ -58,7 +59,7 @@ func TestVerifyMigrationUsesDestination(t *testing.T) {
 			Credentials: profile.RepositoryCredentials{Password: profile.PasswordSource{Value: "destination-secret"}},
 		}},
 	}
-	err := VerifyMigration(context.Background(), func() (Runner, error) { return runner, nil }, t.TempDir(), value, "offsite", false, io.Discard)
+	err := NewService(func() (Runner, error) { return runner, nil }, time.Now).VerifyMigration(context.Background(), t.TempDir(), value, "offsite", false, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +79,7 @@ func TestVerifyMigrationScopesGlobalTagFiltersLikeCopy(t *testing.T) {
 		Name: "home", Repository: "local:source", ResticArgs: []string{"--tag", "important"},
 		Copies: map[string]profile.CopyTarget{"offsite": {Repository: "local:destination"}},
 	}
-	if err := VerifyMigration(context.Background(), func() (Runner, error) { return runner, nil }, t.TempDir(), value, "offsite", false, io.Discard); err != nil {
+	if err := NewService(func() (Runner, error) { return runner, nil }, time.Now).VerifyMigration(context.Background(), t.TempDir(), value, "offsite", false, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(runner.runs[0].config.Arguments, []string{"--tag", "profile:home,important"}) {
@@ -97,7 +98,7 @@ func TestVerifyMigrationRejectsMissingSnapshots(t *testing.T) {
 		Name: "home", Repository: "local:source",
 		Copies: map[string]profile.CopyTarget{"offsite": {Repository: "local:destination"}},
 	}
-	err := VerifyMigration(context.Background(), func() (Runner, error) { return runner, nil }, t.TempDir(), value, "offsite", false, io.Discard)
+	err := NewService(func() (Runner, error) { return runner, nil }, time.Now).VerifyMigration(context.Background(), t.TempDir(), value, "offsite", false, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Fatalf("verification error = %v", err)
 	}
@@ -120,7 +121,7 @@ func TestVerifyMigrationTestRestoreUsesDestinationAndCleansPlaintext(t *testing.
 		Commands: map[string]profile.ResticCommand{"restore": {Args: []string{"--target", "/uncontrolled"}}},
 		Copies:   map[string]profile.CopyTarget{"offsite": {Repository: "local:destination"}},
 	}
-	if err := VerifyMigration(context.Background(), func() (Runner, error) { return runner, nil }, t.TempDir(), value, "offsite", true, io.Discard); err != nil {
+	if err := NewService(func() (Runner, error) { return runner, nil }, time.Now).VerifyMigration(context.Background(), t.TempDir(), value, "offsite", true, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	restore := runner.runs[len(runner.runs)-1]
@@ -152,7 +153,7 @@ func TestVerifyMigrationCleansFailedTestRestore(t *testing.T) {
 		Name: "home", Repository: "local:source",
 		Copies: map[string]profile.CopyTarget{"offsite": {Repository: "local:destination"}},
 	}
-	err := VerifyMigration(context.Background(), func() (Runner, error) { return runner, nil }, t.TempDir(), value, "offsite", true, io.Discard)
+	err := NewService(func() (Runner, error) { return runner, nil }, time.Now).VerifyMigration(context.Background(), t.TempDir(), value, "offsite", true, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "restore failed") {
 		t.Fatalf("verification error = %v", err)
 	}
@@ -190,7 +191,7 @@ func TestCutoverMigrationPromotesOnlyVerifiedConfiguration(t *testing.T) {
 			if change {
 				runner.change = func() error { return os.WriteFile(path, []byte(updated), 0o600) }
 			}
-			rollback, err := CutoverMigration(context.Background(), func() (Runner, error) { return runner, nil }, configDir, profilesDir, "home", "offsite", false, io.Discard)
+			rollback, err := NewService(func() (Runner, error) { return runner, nil }, time.Now).CutoverMigration(context.Background(), configDir, profilesDir, "home", "offsite", false, io.Discard)
 			if change {
 				if err == nil || !strings.Contains(err.Error(), "changed after migration verification") {
 					t.Fatalf("cutover error = %v", err)

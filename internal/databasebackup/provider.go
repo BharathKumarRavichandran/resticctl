@@ -39,28 +39,23 @@ type Executable struct {
 }
 
 func Providers(backupProfile profile.Profile) []Provider {
-	providers := make([]Provider, 0, DatabaseCount(backupProfile))
-	for _, database := range backupProfile.SQLiteDatabases {
-		providers = append(providers, SQLite{Database: database})
-	}
-	for _, database := range backupProfile.PostgreSQLDatabases {
-		providers = append(providers, PostgreSQL{Database: database})
-	}
-	for _, database := range backupProfile.MongoDBDatabases {
-		providers = append(providers, MongoDB{Database: database})
-	}
-	for _, database := range backupProfile.MySQLDatabases {
-		providers = append(providers, MySQL{Database: database})
-	}
-	for _, database := range backupProfile.SQLServerDatabases {
-		providers = append(providers, SQLServer{Database: database})
+	sources := backupProfile.DatabaseBackups()
+	providers := make([]Provider, 0, len(sources))
+	for _, database := range sources {
+		switch db := database.(type) {
+		case profile.SQLiteDatabase:
+			providers = append(providers, SQLite{Database: db})
+		case profile.PostgreSQLDatabase:
+			providers = append(providers, PostgreSQL{Database: db})
+		case profile.MongoDBDatabase:
+			providers = append(providers, MongoDB{Database: db})
+		case profile.MySQLDatabase:
+			providers = append(providers, MySQL{Database: db})
+		case profile.SQLServerDatabase:
+			providers = append(providers, SQLServer{Database: db})
+		}
 	}
 	return providers
-}
-
-func DatabaseCount(backupProfile profile.Profile) int {
-	return len(backupProfile.SQLiteDatabases) + len(backupProfile.PostgreSQLDatabases) +
-		len(backupProfile.MongoDBDatabases) + len(backupProfile.MySQLDatabases) + len(backupProfile.SQLServerDatabases)
 }
 
 type SQLite struct{ Database profile.SQLiteDatabase }
@@ -72,7 +67,7 @@ func (s SQLite) Progress() string { return "Snapshotting SQLite database: " + s.
 func (SQLite) Executables() []Executable { return nil }
 
 func (s SQLite) Stage(ctx context.Context, _ Runner, directory string, _ map[string]string) error {
-	destination := filepath.Join(directory, "databases", s.Database.Name+".sqlite3")
+	destination := filepath.Join(directory, "databases", s.Database.ArtifactNames().Primary)
 	temporary, err := temporaryArtifact(directory, s.Database.Name+"-*.sqlite3")
 	if err != nil {
 		return fmt.Errorf("prepare SQLite database %s: %w", s.Database.Name, err)
@@ -108,7 +103,7 @@ func (p PostgreSQL) Stage(ctx context.Context, runner Runner, directory string, 
 		_, _ = takeEnvironmentValue(environment, "PGTARGETSESSIONATTRS")
 		environment["PGTARGETSESSIONATTRS"] = "read-write"
 	}
-	dump := filepath.Join("databases", db.Name+".dump")
+	dump := filepath.Join("databases", db.ArtifactNames().Primary)
 	temporaryDump, err := temporaryArtifact(directory, db.Name+"-*.dump")
 	if err != nil {
 		return fmt.Errorf("prepare PostgreSQL dump %s: %w", db.Name, err)
@@ -131,7 +126,7 @@ func (p PostgreSQL) Stage(ctx context.Context, runner Runner, directory string, 
 		return fmt.Errorf("publish PostgreSQL database dump %s: %w", db.Name, err)
 	}
 	if db.Globals {
-		globalsDump := filepath.Join("databases", db.Name+"-globals.sql")
+		globalsDump := filepath.Join("databases", db.ArtifactNames().Globals)
 		temporaryGlobals, err := temporaryArtifact(directory, db.Name+"-globals-*.sql")
 		if err != nil {
 			return fmt.Errorf("prepare PostgreSQL globals %s: %w", db.Name, err)
@@ -150,7 +145,7 @@ func (p PostgreSQL) Stage(ctx context.Context, runner Runner, directory string, 
 		}
 	}
 	if len(db.TablePatterns) > 0 {
-		if err := writeSelectionManifest(directory, db.Name, "postgresql", db.Database, "table_patterns", db.TablePatterns); err != nil {
+		if err := writeSelectionManifest(directory, db.ArtifactNames().Selection, "postgresql", db.Database, "table_patterns", db.TablePatterns); err != nil {
 			return fmt.Errorf("record PostgreSQL selection %s: %w", db.Name, err)
 		}
 	}
@@ -203,7 +198,7 @@ func (m MongoDB) Executables() []Executable {
 
 func (m MongoDB) Stage(ctx context.Context, runner Runner, directory string, environment map[string]string) error {
 	db := m.Database
-	dump := filepath.Join("databases", db.Name)
+	dump := filepath.Join("databases", db.ArtifactNames().Primary)
 	databaseDir := filepath.Join(directory, "databases")
 	if err := os.MkdirAll(databaseDir, 0o700); err != nil {
 		return fmt.Errorf("prepare MongoDB dump %s: %w", db.Name, err)
@@ -253,11 +248,11 @@ func (m MongoDB) Stage(ctx context.Context, runner Runner, directory string, env
 		return fmt.Errorf("publish MongoDB database dump %s: %w", db.Name, err)
 	}
 	if db.Collection != "" {
-		if err := writeSelectionManifest(directory, db.Name, "mongodb", db.Database, "collection", []string{db.Collection}); err != nil {
+		if err := writeSelectionManifest(directory, db.ArtifactNames().Selection, "mongodb", db.Database, "collection", []string{db.Collection}); err != nil {
 			return fmt.Errorf("record MongoDB selection %s: %w", db.Name, err)
 		}
 	} else if len(db.ExcludeCollections) > 0 {
-		if err := writeSelectionManifest(directory, db.Name, "mongodb", db.Database, "exclude_collections", db.ExcludeCollections); err != nil {
+		if err := writeSelectionManifest(directory, db.ArtifactNames().Selection, "mongodb", db.Database, "exclude_collections", db.ExcludeCollections); err != nil {
 			return fmt.Errorf("record MongoDB selection %s: %w", db.Name, err)
 		}
 	}
@@ -330,11 +325,11 @@ func (m MySQL) Stage(ctx context.Context, runner Runner, directory string, envir
 	if err := requireNonEmptyRegularFile(temporaryDump); err != nil {
 		return fmt.Errorf("verify MySQL database dump %s: %w", db.Name, err)
 	}
-	if err := os.Rename(temporaryDump, filepath.Join(directory, "databases", db.Name+".sql")); err != nil {
+	if err := os.Rename(temporaryDump, filepath.Join(directory, "databases", db.ArtifactNames().Primary)); err != nil {
 		return fmt.Errorf("publish MySQL database dump %s: %w", db.Name, err)
 	}
 	if len(db.Tables) > 0 {
-		if err := writeSelectionManifest(directory, db.Name, "mysql", db.Database, "tables", db.Tables); err != nil {
+		if err := writeSelectionManifest(directory, db.ArtifactNames().Selection, "mysql", db.Database, "tables", db.Tables); err != nil {
 			return fmt.Errorf("record MySQL selection %s: %w", db.Name, err)
 		}
 	}
@@ -410,7 +405,7 @@ func (s SQLServer) Stage(ctx context.Context, runner Runner, directory string, e
 	if err := copyRegularFile(temporaryDump, privateCopy); err != nil {
 		return fmt.Errorf("copy SQL Server database dump %s: %w", db.Name, err)
 	}
-	if err := os.Rename(privateCopy, filepath.Join(directory, "databases", db.Name+".bak")); err != nil {
+	if err := os.Rename(privateCopy, filepath.Join(directory, "databases", db.ArtifactNames().Primary)); err != nil {
 		return fmt.Errorf("publish SQL Server database dump %s: %w", db.Name, err)
 	}
 	return nil
@@ -466,13 +461,13 @@ func quoteSQLServerString(value string) string {
 	return strings.ReplaceAll(value, "'", "''")
 }
 
-func writeSelectionManifest(directory, name, provider, database, kind string, values []string) error {
+func writeSelectionManifest(directory, artifact, provider, database, kind string, values []string) error {
 	data, err := json.MarshalIndent(selectionManifest{Provider: provider, Database: database, Kind: kind, Values: values}, "", "  ")
 	if err != nil {
 		return err
 	}
 	data = append(data, '\n')
-	path := filepath.Join(directory, "databases", name+".selection.json")
+	path := filepath.Join(directory, "databases", artifact)
 	return securefile.WriteAtomic(path, data)
 }
 

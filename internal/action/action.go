@@ -3,25 +3,20 @@ package action
 
 import (
 	"path/filepath"
-	"strings"
+
+	"resticctl/internal/target"
 )
 
 type Action string
 
 // StateKey separates targets and actions into directories.
-func (a Action) StateKey(name string) string {
-	if strings.HasPrefix(name, "group+") {
-		return filepath.Join("groups", strings.TrimPrefix(name, "group+"), string(a))
-	}
-	if parts := strings.Split(name, "+copy+"); len(parts) == 2 {
-		return filepath.Join("profiles", parts[0], "copies", parts[1], string(a))
-	}
-	return filepath.Join("profiles", name, string(a))
+func (a Action) StateKey(identity target.Target) string {
+	return filepath.Join(identity.Directory(), string(a))
 }
 
 // HistoryKey keeps completed runs beside the corresponding latest status.
-func (a Action) HistoryKey(name string) string {
-	key := a.StateKey(name)
+func (a Action) HistoryKey(identity target.Target) string {
+	key := a.StateKey(identity)
 	return filepath.Join(filepath.Dir(key), "history", filepath.Base(key))
 }
 

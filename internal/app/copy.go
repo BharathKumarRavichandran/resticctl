@@ -10,7 +10,8 @@ import (
 	"resticctl/internal/restic"
 )
 
-type copyRunner interface {
+type CopyRunner interface {
+	HookRunner
 	Copy(context.Context, restic.CopyConfig, []string) error
 	InitCopyDestination(context.Context, restic.CopyConfig, bool) error
 }
@@ -27,14 +28,13 @@ func copyConfig(backupProfile profile.Profile, target profile.CopyTarget) restic
 	return restic.CopyConfig{Source: source, Destination: destination}
 }
 
-func Copy(ctx context.Context, runner Runner, backupProfile profile.Profile, targetName string, dryRun bool) (runErr error) {
+func Copy(ctx context.Context, runner CopyRunner, backupProfile profile.Profile, targetName string, dryRun bool) (runErr error) {
 	target, ok := backupProfile.Copies[targetName]
 	if !ok {
 		return fmt.Errorf("profile %s has no copy target %q", backupProfile.Name, targetName)
 	}
-	capable, ok := runner.(copyRunner)
-	if !ok {
-		return errors.New("runner does not support copy workflows")
+	if err := validateCopyCapabilities(runner, target); err != nil {
+		return err
 	}
 	defer func() {
 		runErr = errors.Join(runErr, runHooks(context.WithoutCancel(ctx), runner, "copy-run-finally", target.RunFinally))
@@ -43,13 +43,13 @@ func Copy(ctx context.Context, runner Runner, backupProfile profile.Profile, tar
 		runErr = err
 	} else {
 		config := copyConfig(backupProfile, target)
-		if err := initializeCopyDestination(ctx, runner, capable, config, target, dryRun); err != nil {
+		if err := initializeCopyDestination(ctx, runner, config, target, dryRun); err != nil {
 			runErr = err
 		} else if dryRun {
 			runErr = nil
 		} else {
 			arguments := copyArguments(backupProfile, target)
-			runErr = applyResticExitPolicy(ctx, backupProfile, capable.Copy(ctx, config, arguments))
+			runErr = applyResticExitPolicy(ctx, backupProfile, runner.Copy(ctx, config, arguments))
 			if runErr == nil {
 				runErr = runHooks(ctx, runner, "copy-run-after", target.RunAfter)
 			}
@@ -83,11 +83,11 @@ func copyArguments(backupProfile profile.Profile, target profile.CopyTarget) []s
 	return arguments
 }
 
-func initializeCopyDestination(ctx context.Context, runner Runner, capable copyRunner, config restic.CopyConfig, target profile.CopyTarget, dryRun bool) error {
+func initializeCopyDestination(ctx context.Context, runner CopyRunner, config restic.CopyConfig, target profile.CopyTarget, dryRun bool) error {
 	if !target.InitializeRepository {
 		return nil
 	}
-	probe, ok := runner.(repositoryProbe)
+	probe, ok := runner.(RepositoryProbe)
 	if !ok {
 		return errors.New("runner does not support repository probing")
 	}
@@ -101,7 +101,7 @@ func initializeCopyDestination(ctx context.Context, runner Runner, capable copyR
 	if dryRun {
 		return errors.New("copy destination is missing; dry run will not initialize it")
 	}
-	if err := capable.InitCopyDestination(ctx, config, target.CopyChunkerParams); err == nil {
+	if err := runner.InitCopyDestination(ctx, config, target.CopyChunkerParams); err == nil {
 		return nil
 	} else {
 		raceExists, probeErr := probe.RepositoryExists(ctx, config.Destination)
@@ -149,4 +149,13 @@ func copyOptionTakesValue(argument string) bool {
 		}
 	}
 	return false
+}
+
+func validateCopyCapabilities(runner CopyRunner, target profile.CopyTarget) error {
+	if target.InitializeRepository {
+		if _, ok := runner.(RepositoryProbe); !ok {
+			return errors.New("runner does not support repository probing")
+		}
+	}
+	return nil
 }

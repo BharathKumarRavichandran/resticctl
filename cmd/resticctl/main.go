@@ -55,6 +55,16 @@ type applicationRunner struct {
 	*process.Executor
 }
 
+var (
+	_ app.BackupRunner            = (*applicationRunner)(nil)
+	_ app.CopyRunner              = (*applicationRunner)(nil)
+	_ app.MigrationRunner         = (*applicationRunner)(nil)
+	_ app.StreamRunner            = (*applicationRunner)(nil)
+	_ app.ResultRunner            = (*applicationRunner)(nil)
+	_ app.RepositoryProbe         = (*applicationRunner)(nil)
+	_ app.RepositoryLockRecoverer = (*applicationRunner)(nil)
+)
+
 func (runner *applicationRunner) RunStream(ctx context.Context, config restic.Config, arguments []string, cwd string, producer []string) (restic.Result, error) {
 	if len(producer) == 0 {
 		return runner.Client.RunWithInput(ctx, config, arguments, cwd, os.Stdin)

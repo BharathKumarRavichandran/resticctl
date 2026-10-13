@@ -45,18 +45,11 @@ func validateEnvironment(field string, environment map[string]string) error {
 }
 
 func validateDatabaseEnvironmentNames(backupProfile *Profile) error {
-	providers := make(map[string]string, len(backupProfile.PostgreSQLDatabases)+len(backupProfile.MongoDBDatabases)+len(backupProfile.MySQLDatabases)+len(backupProfile.SQLServerDatabases))
-	for _, database := range backupProfile.PostgreSQLDatabases {
-		providers[strings.ToLower(database.Name)] = "postgresql"
-	}
-	for _, database := range backupProfile.MongoDBDatabases {
-		providers[strings.ToLower(database.Name)] = "mongodb"
-	}
-	for _, database := range backupProfile.MySQLDatabases {
-		providers[strings.ToLower(database.Name)] = "mysql"
-	}
-	for _, database := range backupProfile.SQLServerDatabases {
-		providers[strings.ToLower(database.Name)] = "sqlserver"
+	providers := make(map[string]string, backupProfile.DatabaseCount())
+	for _, db := range backupProfile.DatabaseBackups() {
+		if db.ProviderName() != "sqlite" {
+			providers[strings.ToLower(db.BackupName())] = db.ProviderName()
+		}
 	}
 	for name := range backupProfile.Credentials.DatabaseEnvironments {
 		if _, ok := providers[strings.ToLower(name)]; !ok {

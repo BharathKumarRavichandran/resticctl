@@ -15,6 +15,7 @@ import (
 	"resticctl/internal/cronexpr"
 	"resticctl/internal/profile"
 	"resticctl/internal/securefile"
+	"resticctl/internal/target"
 )
 
 var ErrNotInstalled = errors.New("schedule is not installed")
@@ -68,7 +69,11 @@ func LoadTargetAction(configDir, targetType, name, action string) (State, error)
 	if err != nil {
 		return State{}, err
 	}
-	path := statePath(configDir, key, action)
+	identity, err := target.ParseKey(key)
+	if err != nil {
+		return State{}, err
+	}
+	path := statePath(configDir, identity, action)
 	state, err := readState(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return State{}, fmt.Errorf("%w for profile %s", ErrNotInstalled, name)
@@ -218,8 +223,7 @@ func List(configDir, profileName string) ([]State, error) {
 			return nil
 		}
 		action := managedaction.Action(state.Action)
-		identity := targetIdentity(state)
-		key := action.StateKey(identity)
+		key := action.StateKey(stateTarget(state))
 		if relative != key+".json" {
 			return fmt.Errorf("schedule state filename %s does not match its profile and action", relative)
 		}
@@ -241,29 +245,41 @@ func List(configDir, profileName string) ([]State, error) {
 	return states, nil
 }
 
-func statePath(configDir, name, action string) string {
-	return filepath.Join(configDir, "schedules", managedaction.Action(action).StateKey(name)+".json")
+func statePath(configDir string, identity target.Target, action string) string {
+	return filepath.Join(configDir, "schedules", managedaction.Action(action).StateKey(identity)+".json")
 }
 
 func targetKey(targetType, name string) (string, error) {
-	if targetType == "" || targetType == TargetProfile {
-		return name, nil
+	identity := target.ForProfile(name)
+	switch targetType {
+	case "", TargetProfile:
+	case TargetGroup:
+		identity = target.ForGroup(name)
+	default:
+		return "", fmt.Errorf("unsupported schedule target type %q", targetType)
 	}
-	if targetType == TargetGroup {
-		return "group+" + name, nil
+	if err := identity.Validate(); err != nil {
+		return "", err
 	}
-	return "", fmt.Errorf("unsupported schedule target type %q", targetType)
+	return identity.Key(), nil
 }
 
 func removeState(configDir, name, action string) error {
-	if err := os.Remove(statePath(configDir, name, action)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	identity, err := target.ParseKey(name)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(statePath(configDir, identity, action)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("cannot remove schedule state: %w", err)
 	}
 	return nil
 }
 
 func writeState(configDir string, state State) error {
-	directory := filepath.Dir(statePath(configDir, targetIdentity(state), state.Action))
+	if err := stateTarget(state).Validate(); err != nil {
+		return err
+	}
+	directory := filepath.Dir(statePath(configDir, stateTarget(state), state.Action))
 	if err := securefile.MakePrivateDir(filepath.Join(configDir, "schedules"), directory); err != nil {
 		return fmt.Errorf("cannot create private schedule directory: %w", err)
 	}
@@ -272,14 +288,19 @@ func writeState(configDir string, state State) error {
 		return fmt.Errorf("cannot encode schedule state: %w", err)
 	}
 	data = append(data, '\n')
-	return securefile.WriteAtomic(statePath(configDir, targetIdentity(state), state.Action), data)
+	return securefile.WriteAtomic(statePath(configDir, stateTarget(state), state.Action), data)
 }
 
-func targetIdentity(state State) string {
-	targetName := state.TargetName
-	if targetName == "" {
-		targetName = state.Profile
+func stateTarget(state State) target.Target {
+	name := state.TargetName
+	if name == "" {
+		name = state.Profile
 	}
-	key, _ := targetKey(state.TargetType, targetName)
-	return key
+	kind := target.Kind(state.TargetType)
+	if kind == "" {
+		kind = target.Profile
+	}
+	return target.Target{Kind: kind, Name: name}
 }
+
+func targetIdentity(state State) string { return stateTarget(state).Key() }

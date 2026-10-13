@@ -32,7 +32,7 @@ func (cli *commandLine) profileRenameCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			changes, err := cli.renameProfile(command.Context(), configDir, arguments[0], arguments[1], dryRun)
+			changes, err := app.RenameProfileWithSchedules(command.Context(), cli.newScheduleManager(), configDir, arguments[0], arguments[1], dryRun, cli.executable)
 			if err != nil {
 				return err
 			}
@@ -50,115 +50,6 @@ func (cli *commandLine) profileRenameCommand() *cobra.Command {
 	}
 	command.Flags().BoolVar(&dryRun, "dry-run", false, "show changes without applying them")
 	return command
-}
-
-func (cli *commandLine) renameProfile(ctx context.Context, configDir, oldName, newName string, dryRun bool) ([]string, error) {
-	var installed []schedule.State
-	for _, managed := range managedaction.All() {
-		action := string(managed)
-		if _, err := schedule.LoadAction(configDir, newName, action); err == nil {
-			return nil, fmt.Errorf("refusing to overwrite existing %s schedule for profile %s", action, newName)
-		} else if !errors.Is(err, schedule.ErrNotInstalled) {
-			return nil, err
-		}
-		state, err := schedule.LoadAction(configDir, oldName, action)
-		if err == nil {
-			if state.Executable == "" {
-				state.Executable, err = cli.executable()
-				if err != nil {
-					return nil, fmt.Errorf("cannot find resticctl executable for legacy %s schedule: %w", action, err)
-				}
-			}
-			installed = append(installed, state)
-		} else if !errors.Is(err, schedule.ErrNotInstalled) {
-			return nil, err
-		}
-	}
-	changes, err := app.RenameProfile(ctx, configDir, oldName, newName, true)
-	if err != nil {
-		return nil, err
-	}
-	for _, state := range installed {
-		changes = append(changes, "reinstall "+state.Action+" schedule for "+newName)
-	}
-	if dryRun {
-		return changes, nil
-	}
-	first, second := oldName, newName
-	if second < first {
-		first, second = second, first
-	}
-	lockErr := runstatus.WithProfileLock(ctx, configDir, first, func() error {
-		return runstatus.WithProfileLock(ctx, configDir, second, func() error {
-			return cli.applyProfileRename(ctx, configDir, oldName, newName, installed)
-		})
-	})
-	return changes, lockErr
-}
-
-func (cli *commandLine) applyProfileRename(ctx context.Context, configDir, oldName, newName string, installed []schedule.State) error {
-	if len(installed) == 0 {
-		_, err := app.RenameProfileUnderLocks(ctx, configDir, oldName, newName)
-		return err
-	}
-	manager := cli.newScheduleManager()
-	removed := make([]schedule.State, 0, len(installed))
-	for _, state := range installed {
-		if err := manager.RemoveAction(ctx, configDir, oldName, state.Action); err != nil {
-			var rollbackErr error
-			for _, previous := range removed {
-				_, restoreErr := manager.InstallSpec(context.WithoutCancel(ctx), renameScheduleSpec(configDir, oldName, previous))
-				rollbackErr = errors.Join(rollbackErr, restoreErr)
-			}
-			return errors.Join(fmt.Errorf("cannot remove old %s schedule: %w", state.Action, err), rollbackErr)
-		}
-		removed = append(removed, state)
-	}
-	if _, err := app.RenameProfileUnderLocks(ctx, configDir, oldName, newName); err != nil {
-		var rollbackErr error
-		for _, state := range installed {
-			_, restoreErr := manager.InstallSpec(context.WithoutCancel(ctx), renameScheduleSpec(configDir, oldName, state))
-			rollbackErr = errors.Join(rollbackErr, restoreErr)
-		}
-		return errors.Join(err, rollbackErr)
-	}
-	installedNew := make([]schedule.State, 0, len(installed))
-	for _, state := range installed {
-		spec := renameScheduleSpec(configDir, newName, state)
-		newState, err := manager.InstallSpec(ctx, spec)
-		if err != nil {
-			rollbackCtx := context.WithoutCancel(ctx)
-			var rollbackErr error
-			for _, applied := range installedNew {
-				rollbackErr = errors.Join(rollbackErr, manager.RemoveAction(rollbackCtx, configDir, newName, applied.Action))
-			}
-			_, rollbackRenameErr := app.RenameProfileUnderLocks(rollbackCtx, configDir, newName, oldName)
-			rollbackErr = errors.Join(rollbackErr, rollbackRenameErr)
-			for _, previous := range installed {
-				_, restoreErr := manager.InstallSpec(rollbackCtx, renameScheduleSpec(configDir, oldName, previous))
-				rollbackErr = errors.Join(rollbackErr, restoreErr)
-			}
-			return errors.Join(fmt.Errorf("cannot install new %s schedule: %w", state.Action, err), rollbackErr)
-		}
-		installedNew = append(installedNew, newState)
-	}
-	return nil
-}
-
-func renameScheduleSpec(configDir, name string, state schedule.State) schedule.Spec {
-	expressions := state.Expressions
-	if len(expressions) == 0 {
-		expressions = []string{state.Expression}
-	}
-	environmentPath := state.EnvironmentPath
-	return schedule.Spec{
-		Name: name, TargetType: schedule.TargetProfile, Action: state.Action, Expressions: expressions,
-		Backend: state.Backend, Executable: state.Executable, ConfigDir: configDir, CatchUp: state.CatchUp,
-		Prune: state.Prune, Permission: state.Permission, CronFile: state.CronFile, User: state.User,
-		Priority: state.Priority, Log: app.RenamedMonitoringPath(configDir, state.Profile, name, state.Log), LockMode: state.LockMode, LockWait: state.LockWait,
-		Enabled: state.Enabled, Start: state.Start, Network: state.Network, ACPower: state.ACPower,
-		EnvironmentPath: &environmentPath,
-	}
 }
 
 func (cli *commandLine) groupCommand() *cobra.Command {
@@ -309,90 +200,16 @@ func (cli *commandLine) groupStatusCommand() *cobra.Command {
 }
 
 func (cli *commandLine) groupActionCommand(action string) *cobra.Command {
-	var dryRun bool
-	var prune bool
+	var dryRun, prune bool
 	command := &cobra.Command{
 		Use: action + " <group>", Short: "Run " + action + " for every profile in a group sequentially", Args: cobra.ExactArgs(1),
 		ValidArgsFunction: cli.completeGroups,
-		RunE: execute(func(command *cobra.Command, arguments []string) (returnErr error) {
-			configDir, configured, profiles, err := cli.loadGroup(arguments[0])
+		RunE: execute(func(command *cobra.Command, arguments []string) error {
+			configDir, err := cli.resolveConfigDir()
 			if err != nil {
 				return err
 			}
-			if action == schedule.ActionBackup {
-				for _, member := range profiles {
-					if err := app.ValidateDatabaseTools(member); err != nil {
-						return fmt.Errorf("profile %s: %w", member.Name, err)
-					}
-				}
-			}
-			configuredDryRun := false
-			for _, member := range profiles {
-				configuredDryRun = configuredDryRun || groupActionDryRun(member, action)
-			}
-			var recorder *runstatus.Recorder
-			finished := false
-			if !dryRun && !configuredDryRun {
-				recorder, err = runstatus.BeginGroupAction(configDir, configured.Name, action, cli.now())
-				if err != nil {
-					return err
-				}
-				defer func() {
-					if !finished {
-						returnErr = errors.Join(returnErr, recorder.Finish(returnErr, cli.now()))
-					}
-				}()
-			}
-			var failures []error
-			for index, backupProfile := range profiles {
-				message := "Running " + action + " for"
-				if action == schedule.ActionBackup {
-					message = "Backing up"
-				}
-				if err := writeOutput(cli.stdout, "==> [%d/%d] %s profile %s\n", index+1, len(profiles), message, backupProfile.Name); err != nil {
-					return err
-				}
-				err := cli.runGroupMember(command.Context(), configDir, backupProfile, action, dryRun, prune)
-				if err == nil {
-					if err := writeOutput(cli.stdout, "<== Profile %s succeeded\n", backupProfile.Name); err != nil {
-						return err
-					}
-					continue
-				}
-				failure := fmt.Errorf("profile %s: %w", backupProfile.Name, err)
-				failures = append(failures, failure)
-				if outputErr := writeOutput(cli.stdout, "<== Profile %s failed: %v\n", backupProfile.Name, err); outputErr != nil {
-					return errors.Join(failure, outputErr)
-				}
-				if command.Context().Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || !configured.ContinueOnError {
-					if outputErr := writeOutput(cli.stdout, "<== Group %s failed\n", configured.Name); outputErr != nil {
-						return errors.Join(failure, outputErr)
-					}
-					if recorder != nil {
-						finished = true
-						return errors.Join(failure, recorder.Finish(failure, cli.now()))
-					}
-					return failure
-				}
-			}
-			if len(failures) != 0 {
-				if err := writeOutput(cli.stdout, "<== Group %s failed (%d profiles failed)\n", configured.Name, len(failures)); err != nil {
-					return errors.Join(errors.Join(failures...), err)
-				}
-				failure := errors.Join(failures...)
-				if recorder != nil {
-					finished = true
-					return errors.Join(failure, recorder.Finish(failure, cli.now()))
-				}
-				return failure
-			}
-			if recorder != nil {
-				finished = true
-				if err := recorder.Finish(nil, cli.now()); err != nil {
-					return err
-				}
-			}
-			return writeOutput(cli.stdout, "<== Group %s succeeded\n", configured.Name)
+			return cli.service.RunGroup(command.Context(), configDir, arguments[0], action, dryRun, prune, cli.stdout, cli.reportGroupProgress)
 		}),
 	}
 	if managedaction.Action(action).Capabilities().DryRun {
@@ -404,38 +221,26 @@ func (cli *commandLine) groupActionCommand(action string) *cobra.Command {
 	return command
 }
 
-func groupActionDryRun(backupProfile profile.Profile, action string) bool {
-	return backupProfile.CommandDryRun(action)
-}
-
-func (cli *commandLine) runGroupMember(ctx context.Context, configDir string, backupProfile profile.Profile, action string, dryRun, prune bool) error {
-	switch action {
-	case schedule.ActionBackup:
-		return cli.runBackup(ctx, configDir, backupProfile, dryRun)
-	case schedule.ActionCheck:
-		return app.RunCheck(ctx, cli.newRunner, configDir, backupProfile, cli.now)
-	case schedule.ActionForget:
-		return cli.runForget(ctx, configDir, backupProfile, dryRun, prune)
-	case schedule.ActionCopy:
-		targets := backupProfile.CopyTargetNames()
-		if len(targets) == 0 {
-			return fmt.Errorf("profile %s has no copy targets", backupProfile.Name)
+func (cli *commandLine) reportGroupProgress(event app.GroupProgress) error {
+	switch event.Phase {
+	case "before":
+		message := "Running " + event.Action + " for"
+		if event.Action == schedule.ActionBackup {
+			message = "Backing up"
 		}
-		for _, target := range targets {
-			if err := app.RunCopy(ctx, cli.newRunner, configDir, backupProfile, target, dryRun, cli.stdout, cli.now); err != nil {
-				return fmt.Errorf("copy target %s: %w", target, err)
-			}
-		}
-		return nil
-	case schedule.ActionPrune:
-		var arguments []string
-		if dryRun {
-			arguments = []string{"--dry-run"}
-		}
-		return app.RunRecordedRestic(ctx, cli.newRunner, configDir, backupProfile, action, arguments, cli.now, cli.stdout)
-	default:
-		return fmt.Errorf("unsupported group action %q", action)
+		return writeOutput(cli.stdout, "==> [%d/%d] %s profile %s\n", event.Index, event.Total, message, event.Profile)
+	case "after":
+		return writeOutput(cli.stdout, "<== Profile %s succeeded\n", event.Profile)
+	case "failed":
+		return writeOutput(cli.stdout, "<== Profile %s failed: %v\n", event.Profile, event.Err)
+	case "stopped":
+		return writeOutput(cli.stdout, "<== Group %s failed\n", event.Group)
+	case "group-failed":
+		return writeOutput(cli.stdout, "<== Group %s failed (%d profiles failed)\n", event.Group, event.Failures)
+	case "group-after":
+		return writeOutput(cli.stdout, "<== Group %s succeeded\n", event.Group)
 	}
+	return nil
 }
 
 func (cli *commandLine) loadGroup(name string) (string, group.Group, []profile.Profile, error) {
@@ -447,20 +252,8 @@ func (cli *commandLine) loadGroup(name string) (string, group.Group, []profile.P
 	if err != nil {
 		return "", group.Group{}, nil, err
 	}
-	profiles, err := loadGroupProfiles(configDir, configured)
+	profiles, err := app.LoadGroupProfiles(configDir, configured)
 	return configDir, configured, profiles, err
-}
-
-func loadGroupProfiles(configDir string, configured group.Group) ([]profile.Profile, error) {
-	profiles := make([]profile.Profile, 0, len(configured.Profiles))
-	for _, member := range configured.Profiles {
-		backupProfile, err := profile.Load(profile.Dir(configDir), member)
-		if err != nil {
-			return nil, fmt.Errorf("invalid profile %s in group %s: %w", member, configured.Name, err)
-		}
-		profiles = append(profiles, backupProfile)
-	}
-	return profiles, nil
 }
 
 func (cli *commandLine) createCommand() *cobra.Command {
@@ -627,7 +420,7 @@ func (cli *commandLine) copyCommand() *cobra.Command {
 				return errors.New("copy target is required when a profile has multiple targets; specify a target or --all")
 			}
 			for _, target := range targets {
-				if err := app.RunCopy(command.Context(), cli.newRunner, configDir, backupProfile, target, dryRun, cli.stdout, cli.now); err != nil {
+				if err := cli.service.RunCopy(command.Context(), configDir, backupProfile, target, dryRun, cli.stdout); err != nil {
 					return fmt.Errorf("copy target %s: %w", target, err)
 				}
 			}
@@ -661,7 +454,7 @@ func (cli *commandLine) validateCommand() *cobra.Command {
 }
 
 func (cli *commandLine) runBackup(ctx context.Context, configDir string, backupProfile profile.Profile, dryRun bool) error {
-	return app.RunBackup(ctx, cli.newRunner, configDir, backupProfile, dryRun, cli.stdout, cli.now)
+	return cli.service.RunBackup(ctx, configDir, backupProfile, dryRun, cli.stdout)
 }
 
 func (cli *commandLine) snapshotsCommand() *cobra.Command {
@@ -766,7 +559,7 @@ func (cli *commandLine) checkCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return app.RunCheck(command.Context(), cli.newRunner, configDir, backupProfile, cli.now)
+			return cli.service.RunCheck(command.Context(), configDir, backupProfile)
 		}),
 	}
 }
@@ -797,9 +590,9 @@ func (cli *commandLine) runCommand() *cobra.Command {
 			}
 			action := arguments[1]
 			if managedaction.Action(action).Capabilities().Recordable {
-				return app.RunRecordedRestic(command.Context(), cli.newRunner, configDir, backupProfile, action, arguments[2:], cli.now, cli.stdout)
+				return cli.service.RunRecordedRestic(command.Context(), configDir, backupProfile, action, arguments[2:], cli.stdout)
 			}
-			runner, err := cli.newRunner()
+			runner, err := cli.service.NewRunner()
 			if err != nil {
 				return err
 			}
@@ -910,7 +703,7 @@ func (cli *commandLine) forgetCommand() *cobra.Command {
 }
 
 func (cli *commandLine) runForget(ctx context.Context, configDir string, backupProfile profile.Profile, dryRun, prune bool) error {
-	return app.RunForget(ctx, cli.newRunner, configDir, backupProfile, dryRun, prune, cli.now)
+	return cli.service.RunForget(ctx, configDir, backupProfile, dryRun, prune)
 }
 
 func (cli *commandLine) restoreCommand() *cobra.Command {

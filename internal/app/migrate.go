@@ -13,25 +13,26 @@ import (
 	"resticctl/internal/runstatus"
 )
 
-type snapshotIdentityRunner interface {
+type MigrationRunner interface {
+	ResticRunner
 	SnapshotIdentities(context.Context, restic.Config, []string) ([]restic.SnapshotIdentity, error)
 }
 
 // VerifyMigration compares selected snapshots and checks the destination
 // repository without changing the active profile.
-func VerifyMigration(ctx context.Context, newRunner RunnerFactory, configDir string, backupProfile profile.Profile, targetName string, testRestore bool, output io.Writer) error {
+func (service *Service) VerifyMigration(ctx context.Context, configDir string, backupProfile profile.Profile, targetName string, testRestore bool, output io.Writer) error {
 	targetProfile, err := profile.ForCopyTarget(backupProfile, targetName)
 	if err != nil {
 		return err
 	}
 	return runstatus.WithProfileLock(ctx, configDir, backupProfile.Name, func() error {
-		return verifyMigration(ctx, newRunner, backupProfile, targetProfile, targetName, testRestore, output)
+		return service.verifyMigration(ctx, backupProfile, targetProfile, targetName, testRestore, output)
 	})
 }
 
 // CutoverMigration verifies the destination and promotes it without releasing
 // the profile-wide operation lock between those steps.
-func CutoverMigration(ctx context.Context, newRunner RunnerFactory, configDir, profileDir, profileName, targetName string, testRestore bool, output io.Writer) (string, error) {
+func (service *Service) CutoverMigration(ctx context.Context, configDir, profileDir, profileName, targetName string, testRestore bool, output io.Writer) (string, error) {
 	var rollback string
 	err := runstatus.WithProfileLock(ctx, configDir, profileName, func() error {
 		backupProfile, err := profile.Load(profileDir, profileName)
@@ -45,7 +46,7 @@ func CutoverMigration(ctx context.Context, newRunner RunnerFactory, configDir, p
 		if err != nil {
 			return err
 		}
-		if err := verifyMigration(ctx, newRunner, backupProfile, targetProfile, targetName, testRestore, output); err != nil {
+		if err := service.verifyMigration(ctx, backupProfile, targetProfile, targetName, testRestore, output); err != nil {
 			return err
 		}
 		rollback, err = profile.CutoverVerified(profileDir, profileName, targetName, backupProfile)
@@ -54,11 +55,14 @@ func CutoverMigration(ctx context.Context, newRunner RunnerFactory, configDir, p
 	return rollback, err
 }
 
-func verifyMigration(ctx context.Context, newRunner RunnerFactory, backupProfile, targetProfile profile.Profile, targetName string, testRestore bool, output io.Writer) error {
-	return runWithPolicy(ctx, newRunner, targetProfile, false, func(runCtx context.Context, runner Runner) error {
-		capable, ok := runner.(snapshotIdentityRunner)
+func (service *Service) verifyMigration(ctx context.Context, backupProfile, targetProfile profile.Profile, targetName string, testRestore bool, output io.Writer) error {
+	return service.runWithPolicy(ctx, targetProfile, repositoryIsRemote(backupProfile.Repository) || repositoryIsRemote(targetProfile.Repository), func(runCtx context.Context, runner Runner) error {
+		capable, ok := runner.(MigrationRunner)
 		if !ok {
 			return errors.New("runner does not support migration snapshot verification")
+		}
+		if err := service.recoverRepositoryLocks(runCtx, runner, targetProfile, false); err != nil {
+			return err
 		}
 		target := backupProfile.Copies[targetName]
 		sourceConfig := resticConfig(backupProfile)

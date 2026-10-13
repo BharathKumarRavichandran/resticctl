@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"resticctl/internal/securefile"
+	"resticctl/internal/target"
 )
 
 func TestLoadRejectsDuplicateDatabaseNames(t *testing.T) {
@@ -893,7 +894,7 @@ func TestLoadRejectsEmptyBackupPath(t *testing.T) {
 }
 
 func TestValidateNameRejectsNonPortableNames(t *testing.T) {
-	for _, name := range []string{"", "../escape", "trailing.", "CON", "con.txt", "LPT9", strings.Repeat("a", maxNameLength+1)} {
+	for _, name := range []string{"", "../escape", "trailing.", "CON", "con.txt", "LPT9", strings.Repeat("a", target.MaxNameLength+1)} {
 		if err := ValidateName(name); err == nil {
 			t.Errorf("ValidateName(%q) succeeded", name)
 		}

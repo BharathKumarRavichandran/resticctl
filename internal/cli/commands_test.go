@@ -67,7 +67,7 @@ func TestProfileCommandDispatch(t *testing.T) {
 			name:      "backup flags",
 			arguments: []string{"backup", "example", "--dry-run"},
 			want: []string{
-				"backup", "--group-by", "host,tags", "--tag", "profile:example", "--dry-run", "--", profile.Dir(directory),
+				"backup", "--group-by", "host,tags", "--tag", "profile:example", "--dry-run", "--json", "--", profile.Dir(directory),
 			},
 		},
 		{
@@ -90,7 +90,7 @@ func TestProfileCommandDispatch(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			runner := &recordingRunner{}
 			cli := newTestCommandLine(io.Discard, io.Discard)
-			cli.newRunner = func() (app.Runner, error) { return runner, nil }
+			cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
 			arguments := append(append([]string(nil), test.arguments...), "--config-dir", directory)
 
 			status, err := cli.run(context.Background(), arguments)
@@ -112,7 +112,7 @@ func TestKeyRemoveRejectsForceFlag(t *testing.T) {
 	writeCLIProfile(t, directory)
 	runner := &recordingRunner{}
 	cli := newTestCommandLine(io.Discard, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return runner, nil }
+	cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
 
 	status, err := cli.run(context.Background(), []string{
 		"key", "remove", "example", "--force", "--config-dir", directory,
@@ -130,7 +130,7 @@ func TestKeyRemoveRejectsInvalidKeyID(t *testing.T) {
 	writeCLIProfile(t, directory)
 	runner := &recordingRunner{}
 	cli := newTestCommandLine(io.Discard, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return runner, nil }
+	cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
 
 	status, err := cli.run(context.Background(), []string{
 		"key", "remove", "example", "--config-dir", directory, "--", "not-a-key",
@@ -148,7 +148,7 @@ func TestRunPassesResticFlagsWithoutParsingThem(t *testing.T) {
 	writeCLIProfile(t, directory)
 	runner := &recordingRunner{}
 	cli := newTestCommandLine(io.Discard, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return runner, nil }
+	cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
 
 	status, err := cli.run(context.Background(), []string{
 		"--config-dir", directory, "run", "example", "mount", "--help",
@@ -179,7 +179,7 @@ func TestExecutionErrorHasRuntimeStatus(t *testing.T) {
 	writeCLIProfile(t, directory)
 	wantErr := errors.New("runner unavailable")
 	cli := newTestCommandLine(io.Discard, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return nil, wantErr }
+	cli.service.NewRunner = func() (app.Runner, error) { return nil, wantErr }
 
 	status, err := cli.run(
 		context.Background(),
@@ -198,7 +198,7 @@ func TestExecutionErrorDoesNotPrintUsage(t *testing.T) {
 	writeCLIProfile(t, directory)
 	var stderr strings.Builder
 	cli := newTestCommandLine(io.Discard, &stderr)
-	cli.newRunner = func() (app.Runner, error) { return nil, errors.New("runner unavailable") }
+	cli.service.NewRunner = func() (app.Runner, error) { return nil, errors.New("runner unavailable") }
 
 	status, err := cli.run(context.Background(), []string{"backup", "example", "--config-dir", directory})
 	if status != 1 || err == nil {

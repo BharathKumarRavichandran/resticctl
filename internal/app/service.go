@@ -21,15 +21,15 @@ type ResticRunner interface {
 	Run(context.Context, restic.Config, []string, string) error
 }
 
-type resultRunner interface {
+type ResultRunner interface {
 	RunWithResult(context.Context, restic.Config, []string, string) (restic.Result, error)
 }
 
-type streamRunner interface {
+type StreamRunner interface {
 	RunStream(context.Context, restic.Config, []string, string, []string) (restic.Result, error)
 }
 
-type repositoryProbe interface {
+type RepositoryProbe interface {
 	RepositoryExists(context.Context, restic.Config) (bool, error)
 }
 
@@ -38,11 +38,11 @@ type HookRunner interface {
 	RunHook(context.Context, []string) error
 }
 
-// Runner provides every subprocess operation required by a backup workflow.
-type Runner interface {
+// BackupRunner provides the required operations for file and database backups.
+type BackupRunner interface {
 	ResticRunner
 	HookRunner
-	RunDatabase(context.Context, []string, map[string]string, string) error
+	databasebackup.Runner
 }
 
 func resticConfig(backupProfile profile.Profile) restic.Config {
@@ -56,7 +56,10 @@ func resticConfig(backupProfile profile.Profile) restic.Config {
 	}
 }
 
-func Backup(ctx context.Context, runner Runner, backupProfile profile.Profile, dryRun bool, output io.Writer) (runErr error) {
+func Backup(ctx context.Context, runner BackupRunner, backupProfile profile.Profile, dryRun bool, output io.Writer) (runErr error) {
+	if err := validateBackupCapabilities(runner, backupProfile); err != nil {
+		return err
+	}
 	defer func() {
 		runErr = errors.Join(runErr, runHooks(context.WithoutCancel(ctx), runner, "run-finally", backupProfile.RunFinally))
 	}()
@@ -85,7 +88,7 @@ func ValidateDatabaseTools(backupProfile profile.Profile) error {
 	return nil
 }
 
-func runBackupWorkflow(ctx context.Context, runner Runner, backupProfile profile.Profile, dryRun bool, output io.Writer) error {
+func runBackupWorkflow(ctx context.Context, runner BackupRunner, backupProfile profile.Profile, dryRun bool, output io.Writer) error {
 	if err := initializeRepository(ctx, runner, backupProfile, dryRun); err != nil {
 		return err
 	}
@@ -138,7 +141,7 @@ func runHooks(ctx context.Context, runner HookRunner, phase string, hooks []prof
 	return nil
 }
 
-func backup(ctx context.Context, runner Runner, backupProfile profile.Profile, dryRun bool, output io.Writer) (backupErr error) {
+func backup(ctx context.Context, runner BackupRunner, backupProfile profile.Profile, dryRun bool, output io.Writer) (backupErr error) {
 	arguments := []string{"backup", "--group-by", "host,tags", "--tag", profileTag(backupProfile)}
 	for _, tag := range backupProfile.Tags {
 		arguments = append(arguments, "--tag", tag)
@@ -149,7 +152,7 @@ func backup(ctx context.Context, runner Runner, backupProfile profile.Profile, d
 		arguments = append(arguments, "--dry-run")
 	}
 	if backupProfile.Stream != nil {
-		capable, ok := runner.(streamRunner)
+		capable, ok := runner.(StreamRunner)
 		if !ok {
 			return errors.New("runner does not support streaming backups")
 		}
@@ -161,7 +164,7 @@ func backup(ctx context.Context, runner Runner, backupProfile profile.Profile, d
 		recordBackupSummary(ctx, result)
 		return applyResticExitPolicy(ctx, backupProfile, err)
 	}
-	if databasebackup.DatabaseCount(backupProfile) == 0 {
+	if backupProfile.DatabaseCount() == 0 {
 		arguments = append(arguments, "--")
 		arguments = append(arguments, backupProfile.BackupPaths...)
 		return invokeRestic(ctx, runner, backupProfile, arguments, "")
@@ -275,7 +278,7 @@ enqueue:
 }
 
 func validateBackupSources(backupProfile profile.Profile) error {
-	if len(backupProfile.BackupPaths) == 0 && databasebackup.DatabaseCount(backupProfile) == 0 && backupProfile.Stream == nil {
+	if len(backupProfile.BackupPaths) == 0 && backupProfile.DatabaseCount() == 0 && backupProfile.Stream == nil {
 		return errors.New("profile has no backup paths or databases")
 	}
 	for _, path := range backupProfile.BackupPaths {
@@ -288,11 +291,11 @@ func validateBackupSources(backupProfile profile.Profile) error {
 	return nil
 }
 
-func initializeRepository(ctx context.Context, runner Runner, backupProfile profile.Profile, dryRun bool) error {
+func initializeRepository(ctx context.Context, runner BackupRunner, backupProfile profile.Profile, dryRun bool) error {
 	if !backupProfile.InitializeRepository {
 		return nil
 	}
-	probe, ok := runner.(repositoryProbe)
+	probe, ok := runner.(RepositoryProbe)
 	if !ok {
 		return errors.New("runner does not support repository probing")
 	}
@@ -315,4 +318,22 @@ func initializeRepository(ctx context.Context, runner Runner, backupProfile prof
 		return nil
 	}
 	return fmt.Errorf("automatically initialize repository: %w", errors.Join(initErr, probeErr))
+}
+
+func validateBackupCapabilities(runner ResticRunner, configured profile.Profile) error {
+	if configured.Stream != nil {
+		if _, ok := runner.(StreamRunner); !ok {
+			return errors.New("runner does not support streaming backups")
+		}
+	} else if configured.Monitoring.BackupStatistics {
+		if _, ok := runner.(ResultRunner); !ok {
+			return errors.New("runner does not support backup statistics")
+		}
+	}
+	if configured.InitializeRepository {
+		if _, ok := runner.(RepositoryProbe); !ok {
+			return errors.New("runner does not support repository probing")
+		}
+	}
+	return nil
 }

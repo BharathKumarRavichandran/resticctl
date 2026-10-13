@@ -7,29 +7,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	managedaction "resticctl/internal/action"
-	"resticctl/internal/profile"
 	"resticctl/internal/securefile"
+	"resticctl/internal/target"
 )
 
 var ErrNotRecorded = errors.New("run status has not been recorded")
 var ErrLocked = errors.New("another action is already running for this profile")
-
-func validateTargetName(name string) error {
-	if strings.HasPrefix(name, "group+") {
-		return profile.ValidateName(strings.TrimPrefix(name, "group+"))
-	}
-	if parts := strings.Split(name, "+copy+"); len(parts) == 2 {
-		if err := profile.ValidateName(parts[0]); err != nil {
-			return err
-		}
-		return profile.ValidateName(parts[1])
-	}
-	return profile.ValidateName(name)
-}
 
 type Status struct {
 	Profile       string      `json:"profile"`
@@ -110,29 +96,30 @@ func BeginAction(configDir, name, action string, now time.Time) (*Recorder, erro
 }
 
 func BeginGroupAction(configDir, name, action string, now time.Time) (*Recorder, error) {
-	return BeginAction(configDir, "group+"+name, action, now)
+	return BeginAction(configDir, target.ForGroup(name).Key(), action, now)
 }
 
-func BeginCopyTarget(configDir, profileName, target string, now time.Time) (*Recorder, error) {
-	return beginCopyTarget(configDir, profileName, target, now, false)
+func BeginCopyTarget(configDir, profileName, copyName string, now time.Time) (*Recorder, error) {
+	return beginCopyTarget(configDir, profileName, copyName, now, false)
 }
 
 // BeginCopyTargetUnderProfileLock records a copy target when the caller
 // already holds the profile-wide action lock, as ScheduledRun does.
-func BeginCopyTargetUnderProfileLock(configDir, profileName, target string, now time.Time) (*Recorder, error) {
-	return beginCopyTarget(configDir, profileName, target, now, true)
+func BeginCopyTargetUnderProfileLock(configDir, profileName, copyName string, now time.Time) (*Recorder, error) {
+	return beginCopyTarget(configDir, profileName, copyName, now, true)
 }
 
-func beginCopyTarget(configDir, profileName, target string, now time.Time, profileLocked bool) (*Recorder, error) {
-	key := profileName + "+copy+" + target
+func beginCopyTarget(configDir, profileName, copyName string, now time.Time, profileLocked bool) (*Recorder, error) {
+	identity := target.ForCopy(profileName, copyName)
+	if err := identity.Validate(); err != nil {
+		return nil, err
+	}
+	key := identity.Key()
 	var release func() error
 	var path string
 	if profileLocked {
-		if err := validateTargetName(key); err != nil {
-			return nil, err
-		}
 		directory := filepath.Join(configDir, "status")
-		path = filepath.Join(directory, statusKey(key, "copy")+".json")
+		path = filepath.Join(directory, statusKey(identity, "copy")+".json")
 		release = func() error { return nil }
 	} else {
 		var err error
@@ -140,7 +127,7 @@ func beginCopyTarget(configDir, profileName, target string, now time.Time, profi
 		if err != nil {
 			return nil, err
 		}
-		path = filepath.Join(configDir, "status", statusKey(key, "copy")+".json")
+		path = filepath.Join(configDir, "status", statusKey(identity, "copy")+".json")
 	}
 	lastSuccess, err := loadLastSuccess(configDir, key, "copy")
 	if err != nil {
@@ -149,7 +136,7 @@ func beginCopyTarget(configDir, profileName, target string, now time.Time, profi
 	}
 	recorder := &Recorder{
 		path: path, configDir: configDir, started: now, release: release,
-		status: Status{Profile: profileName, TargetType: "copy", TargetName: target, Action: "copy", Command: "copy", State: "running", StartedAt: now.UTC(), LastSuccessAt: lastSuccess},
+		status: Status{Profile: profileName, TargetType: "copy", TargetName: copyName, Action: "copy", Command: "copy", State: "running", StartedAt: now.UTC(), LastSuccessAt: lastSuccess},
 	}
 	if err := write(recorder.configDir, recorder.path, recorder.status); err != nil {
 		_ = recorder.release()
@@ -158,12 +145,12 @@ func beginCopyTarget(configDir, profileName, target string, now time.Time, profi
 	return recorder, nil
 }
 
-func LoadCopyTarget(configDir, profileName, target string) (Status, error) {
-	return LoadAction(configDir, profileName+"+copy+"+target, "copy")
+func LoadCopyTarget(configDir, profileName, copyName string) (Status, error) {
+	return LoadAction(configDir, target.ForCopy(profileName, copyName).Key(), "copy")
 }
 
 func BeginGroupActionIf(ctx context.Context, configDir, name, action string, wait time.Duration, now func() time.Time, shouldRun func(*time.Time) (bool, error)) (*Recorder, bool, error) {
-	return BeginActionIf(ctx, configDir, "group+"+name, action, wait, now, shouldRun)
+	return BeginActionIf(ctx, configDir, target.ForGroup(name).Key(), action, wait, now, shouldRun)
 }
 
 // BeginActionIf acquires the action lock and evaluates shouldRun against the
@@ -195,13 +182,14 @@ func acquireAction(ctx context.Context, configDir, name, action string, wait tim
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
-	if err := validateTargetName(name); err != nil {
+	identity, err := target.ParseKey(name)
+	if err != nil {
 		return nil, "", err
 	}
 	if err := validateAction(action); err != nil {
 		return nil, "", err
 	}
-	path := filepath.Join(configDir, "status", statusKey(name, action)+".json")
+	path := filepath.Join(configDir, "status", statusKey(identity, action)+".json")
 	directory := filepath.Dir(path)
 	if err := securefile.MakePrivateDir(filepath.Join(configDir, "status"), directory); err != nil {
 		return nil, "", fmt.Errorf("cannot create private status directory: %w", err)
@@ -252,9 +240,13 @@ func beginActionLocked(configDir, path, name, action string, now time.Time, last
 		started:   now,
 		release:   release,
 	}
-	if strings.HasPrefix(name, "group+") {
-		recorder.status.TargetType = "group"
-		recorder.status.TargetName = strings.TrimPrefix(name, "group+")
+	identity, err := target.ParseKey(name)
+	if err != nil {
+		return nil, errors.Join(err, release())
+	}
+	if identity.Kind == target.Group {
+		recorder.status.TargetType = string(identity.Kind)
+		recorder.status.TargetName = identity.Name
 	}
 	if err := write(recorder.configDir, recorder.path, recorder.status); err != nil {
 		_ = release()
@@ -305,13 +297,14 @@ func Load(configDir, name string) (Status, error) {
 }
 
 func LoadAction(configDir, name, action string) (Status, error) {
-	if err := validateTargetName(name); err != nil {
+	identity, err := target.ParseKey(name)
+	if err != nil {
 		return Status{}, err
 	}
 	if err := validateAction(action); err != nil {
 		return Status{}, err
 	}
-	path := filepath.Join(configDir, "status", statusKey(name, action)+".json")
+	path := filepath.Join(configDir, "status", statusKey(identity, action)+".json")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return Status{}, fmt.Errorf("%w for profile %s", ErrNotRecorded, name)
@@ -330,19 +323,23 @@ func LoadAction(configDir, name, action string) (Status, error) {
 }
 
 func validateStatus(path, name, action string, status *Status) error {
+	identity, err := target.ParseKey(name)
+	if err != nil {
+		return err
+	}
 	expectedProfile := name
-	if parts := strings.Split(name, "+copy+"); len(parts) == 2 {
-		expectedProfile = parts[0]
-		if status.TargetType != "copy" || status.TargetName != parts[1] {
+	switch identity.Kind {
+	case target.Copy:
+		expectedProfile = identity.Profile
+		if status.TargetType != string(target.Copy) || status.TargetName != identity.Name {
 			return fmt.Errorf("run status %s has inconsistent copy target identity", path)
 		}
-	}
-	if strings.HasPrefix(name, "group+") {
-		if status.TargetType != "group" || status.TargetName != strings.TrimPrefix(name, "group+") {
+	case target.Group:
+		if status.TargetType != string(target.Group) || status.TargetName != identity.Name {
 			return fmt.Errorf("run status %s has inconsistent group target identity", path)
 		}
-	} else if !strings.Contains(name, "+copy+") {
-		if (status.TargetType != "" && status.TargetType != "profile") || (status.TargetName != "" && status.TargetName != name) {
+	case target.Profile:
+		if (status.TargetType != "" && status.TargetType != string(target.Profile)) || (status.TargetName != "" && status.TargetName != identity.Name) {
 			return fmt.Errorf("run status %s has inconsistent profile target identity", path)
 		}
 	}
@@ -377,7 +374,7 @@ func validateStatus(path, name, action string, status *Status) error {
 }
 
 func LoadGroupAction(configDir, name, action string) (Status, error) {
-	status, err := LoadAction(configDir, "group+"+name, action)
+	status, err := LoadAction(configDir, target.ForGroup(name).Key(), action)
 	if err != nil {
 		return Status{}, err
 	}
@@ -389,13 +386,14 @@ func LoadGroupAction(configDir, name, action string) (Status, error) {
 
 // LoadHistory returns completed records newest first.
 func LoadHistory(configDir, name, action string) ([]Status, error) {
-	if err := validateTargetName(name); err != nil {
+	identity, err := target.ParseKey(name)
+	if err != nil {
 		return nil, err
 	}
 	if err := validateAction(action); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(configDir, "status", managedaction.Action(action).HistoryKey(name)+".json")
+	path := filepath.Join(configDir, "status", managedaction.Action(action).HistoryKey(identity)+".json")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("%w for profile %s", ErrNotRecorded, name)
@@ -418,13 +416,13 @@ func LoadHistory(configDir, name, action string) ([]Status, error) {
 	return statuses, nil
 }
 
-func LoadCopyTargetHistory(configDir, profileName, target string) ([]Status, error) {
-	statuses, err := LoadHistory(configDir, profileName+"+copy+"+target, "copy")
+func LoadCopyTargetHistory(configDir, profileName, copyName string) ([]Status, error) {
+	statuses, err := LoadHistory(configDir, target.ForCopy(profileName, copyName).Key(), "copy")
 	if err != nil {
 		return nil, err
 	}
 	for i := range statuses {
-		if statuses[i].Profile != profileName || statuses[i].TargetType != "copy" || statuses[i].TargetName != target || statuses[i].Action != "copy" {
+		if statuses[i].Profile != profileName || statuses[i].TargetType != "copy" || statuses[i].TargetName != copyName || statuses[i].Action != "copy" {
 			return nil, errors.New("copy run history has inconsistent target identity")
 		}
 	}
@@ -467,7 +465,7 @@ func appendHistory(configDir, latestPath string, status Status, limit int) error
 	path := filepath.Join(directory, filepath.Base(latestPath))
 	name := status.Profile
 	if status.TargetType == "copy" {
-		name += "+copy+" + status.TargetName
+		name = target.ForCopy(status.Profile, status.TargetName).Key()
 	}
 	history, err := LoadHistory(configDir, name, status.Action)
 	if err != nil && !errors.Is(err, ErrNotRecorded) {
@@ -488,8 +486,8 @@ func appendHistory(configDir, latestPath string, status Status, limit int) error
 	return nil
 }
 
-func statusKey(name, action string) string {
-	return managedaction.Action(action).StateKey(name)
+func statusKey(identity target.Target, action string) string {
+	return managedaction.Action(action).StateKey(identity)
 }
 
 func validateAction(action string) error {

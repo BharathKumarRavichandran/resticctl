@@ -771,3 +771,7 @@ func TestBackupWithRelativeConfigDirectoryStagesDatabaseAndFindsSources(t *testi
 		t.Fatal(err)
 	}
 }
+
+func (runner *pathCheckingRunner) RunWithResult(ctx context.Context, config restic.Config, arguments []string, cwd string) (restic.Result, error) {
+	return restic.Result{}, runner.Run(ctx, config, arguments, cwd)
+}

@@ -83,7 +83,7 @@ func TestMonitoringFailureDoesNotMaskSuccessfulAction(t *testing.T) {
 		t.Fatal(err)
 	}
 	backupProfile := profile.Profile{Name: "example", Monitoring: profile.Monitoring{HistoryLimit: 1, WarningPolicy: "failure", StatusFile: filepath.Join(blockedParent, "status.json")}}
-	err := RunCheck(context.Background(), func() (Runner, error) { return &recordingRunner{}, nil }, directory, backupProfile, time.Now)
+	err := NewService(func() (Runner, error) { return &recordingRunner{}, nil }, time.Now).RunCheck(context.Background(), directory, backupProfile)
 	if err != nil {
 		t.Fatalf("RunCheck error = %v", err)
 	}
@@ -91,15 +91,12 @@ func TestMonitoringFailureDoesNotMaskSuccessfulAction(t *testing.T) {
 
 func TestStatusFinalizationFailureReportsControllerFailure(t *testing.T) {
 	var events []capturedMonitoringEvent
-	original := newMonitoringReporter
-	newMonitoringReporter = func(profile.Profile, io.Writer) monitoringReporter {
-		return capturingReporter{events: &events}
-	}
-	t.Cleanup(func() { newMonitoringReporter = original })
 	directory := t.TempDir()
 	runner := &statusSabotageRunner{statusDirectory: filepath.Join(directory, "status", "profiles", "example", "check.json")}
 	backupProfile := profile.Profile{Name: "example", Monitoring: profile.Monitoring{HistoryLimit: 1}}
-	err := RunCheck(context.Background(), func() (Runner, error) { return runner, nil }, directory, backupProfile, time.Now)
+	service := NewService(func() (Runner, error) { return runner, nil }, time.Now)
+	service.NewReporter = func(profile.Profile, io.Writer) Reporter { return capturingReporter{events: &events} }
+	err := service.RunCheck(context.Background(), directory, backupProfile)
 	if err == nil {
 		t.Fatal("RunCheck succeeded despite status finalization failure")
 	}
@@ -150,7 +147,7 @@ func TestDefaultMonitoringWritesSuccessfulAndFailedActions(t *testing.T) {
 			if failed {
 				runner = &warningRunner{}
 			}
-			err = RunCheck(context.Background(), func() (Runner, error) { return runner, nil }, configDir, loaded, time.Now)
+			err = NewService(func() (Runner, error) { return runner, nil }, time.Now).RunCheck(context.Background(), configDir, loaded)
 			if (err != nil) != failed {
 				t.Fatalf("error=%v", err)
 			}
@@ -193,10 +190,18 @@ func TestDefaultMonitoringSkipsDryRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := RunBackup(context.Background(), func() (Runner, error) { return &recordingRunner{}, nil }, configDir, loaded, true, io.Discard, time.Now); err != nil {
+	if err := NewService(func() (Runner, error) { return &recordingRunner{}, nil }, time.Now).RunBackup(context.Background(), configDir, loaded, true, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(configDir, "monitoring")); !os.IsNotExist(err) {
 		t.Fatalf("dry run created monitoring output: %v", err)
 	}
+}
+
+func (runner *warningRunner) RunWithResult(ctx context.Context, config restic.Config, arguments []string, cwd string) (restic.Result, error) {
+	return restic.Result{}, runner.Run(ctx, config, arguments, cwd)
+}
+
+func (runner *statusSabotageRunner) RunWithResult(ctx context.Context, config restic.Config, arguments []string, cwd string) (restic.Result, error) {
+	return restic.Result{}, runner.Run(ctx, config, arguments, cwd)
 }

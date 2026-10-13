@@ -29,10 +29,9 @@ type commandLine struct {
 	configDir          string
 	stdout             io.Writer
 	stderr             io.Writer
-	newRunner          func() (app.Runner, error)
+	service            *app.Service
 	newScheduleManager func() schedule.Manager
 	executable         func() (string, error)
-	now                func() time.Time
 	version            string
 }
 
@@ -47,10 +46,9 @@ func newCommandLine(stdout, stderr io.Writer, dependencies Dependencies) *comman
 	return &commandLine{
 		stdout:             stdout,
 		stderr:             stderr,
-		newRunner:          dependencies.NewRunner,
+		service:            app.NewService(dependencies.NewRunner, dependencies.Now),
 		newScheduleManager: dependencies.NewScheduleManager,
 		executable:         dependencies.Executable,
-		now:                dependencies.Now,
 		version:            dependencies.Version,
 	}
 }
@@ -132,7 +130,7 @@ func (cli *commandLine) executeForProfile(ctx context.Context, name string, acti
 	if err != nil {
 		return err
 	}
-	runner, err := cli.newRunner()
+	runner, err := cli.service.NewRunner()
 	if err != nil {
 		return err
 	}

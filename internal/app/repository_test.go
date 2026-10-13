@@ -47,7 +47,7 @@ func TestRepositoryOperandsCannotBecomeOptions(t *testing.T) {
 
 func TestScheduledRunRejectsStdinWithoutProducer(t *testing.T) {
 	p := profile.Profile{Name: "home", Stream: &profile.Stream{Filename: "stdin"}}
-	_, err := ScheduledRun(context.Background(), nil, schedule.NewManager(), t.TempDir(), p, "backup", time.Now, io.Discard)
+	_, err := NewService(nil, time.Now).ScheduledRun(context.Background(), schedule.NewManager(), t.TempDir(), p, "backup", io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "stream.command") {
 		t.Fatalf("error=%v", err)
 	}

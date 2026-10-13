@@ -28,7 +28,7 @@ func observe(ctx context.Context) (context.Context, *runObservation) {
 func invokeRestic(ctx context.Context, runner ResticRunner, backupProfile profile.Profile, arguments []string, cwd string) error {
 	var err error
 	if backupProfile.Monitoring.BackupStatistics && len(arguments) > 0 && arguments[0] == "backup" {
-		if capable, ok := runner.(resultRunner); ok {
+		if capable, ok := runner.(ResultRunner); ok {
 			jsonArguments := arguments
 			if !hasOption(arguments, "--json") {
 				jsonArguments = insertOption(arguments, "--json")
@@ -37,7 +37,7 @@ func invokeRestic(ctx context.Context, runner ResticRunner, backupProfile profil
 			err = runErr
 			recordBackupSummary(ctx, result)
 		} else {
-			err = runner.Run(ctx, resticConfig(backupProfile), arguments, cwd)
+			err = errors.New("runner does not support backup statistics")
 		}
 	} else {
 		err = runner.Run(ctx, resticConfig(backupProfile), arguments, cwd)
@@ -131,4 +131,17 @@ func (observation *runObservation) outcome(err error, historyLimit int) runstatu
 	observation.mu.Lock()
 	defer observation.mu.Unlock()
 	return runstatus.Outcome{Err: err, ExitCode: observation.exitCode, Warning: observation.warning, WarningState: observation.warningState, Statistics: observation.statistics, HistoryLimit: historyLimit}
+}
+
+func mergeRunWarning(ctx context.Context, outcome runstatus.Outcome) {
+	if !outcome.Warning {
+		return
+	}
+	if observation, ok := ctx.Value(observationKey{}).(*runObservation); ok {
+		observation.mu.Lock()
+		observation.warning = true
+		observation.warningState = observation.warningState || outcome.WarningState
+		observation.exitCode = outcome.ExitCode
+		observation.mu.Unlock()
+	}
 }

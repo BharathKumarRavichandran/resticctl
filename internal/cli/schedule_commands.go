@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
 	"time"
 
@@ -62,7 +61,7 @@ func (cli *commandLine) scheduleInstallCommand() *cobra.Command {
 			if !groupTarget {
 				members = []profile.Profile{backupProfile}
 			}
-			if err := validateScheduledMembers(members, action); err != nil {
+			if err := app.ValidateScheduledMembers(members, action); err != nil {
 				return err
 			}
 			if !groupTarget && action == schedule.ActionBackup && backupProfile.Schedule != nil {
@@ -270,7 +269,7 @@ func (cli *commandLine) scheduleReconcileCommand() *cobra.Command {
 				if executableErr != nil {
 					return executableErr
 				}
-				return cli.reconcileGroupSchedules(command.Context(), cli.newScheduleManager(), configDir, executable, configured, dryRun)
+				return app.ReconcileGroupSchedules(command.Context(), cli.newScheduleManager(), configDir, executable, configured, dryRun, cli.reportScheduleChange)
 			}
 			if all {
 				names, err = profile.List(profile.Dir(configDir))
@@ -288,7 +287,7 @@ func (cli *commandLine) scheduleReconcileCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if err := cli.reconcileProfileSchedules(command.Context(), manager, configDir, executable, backupProfile, dryRun); err != nil {
+				if err := app.ReconcileProfileSchedules(command.Context(), manager, configDir, executable, backupProfile, dryRun, cli.reportScheduleChange); err != nil {
 					return err
 				}
 			}
@@ -299,166 +298,6 @@ func (cli *commandLine) scheduleReconcileCommand() *cobra.Command {
 	command.Flags().BoolVar(&dryRun, "dry-run", false, "show scheduler changes without applying them")
 	command.Flags().BoolVar(&groupTarget, "group", false, "reconcile a named group instead of a profile")
 	return command
-}
-
-func (cli *commandLine) reconcileGroupSchedules(ctx context.Context, manager schedule.Manager, configDir, executable string, configured group.Group, dryRun bool) error {
-	if _, ok := configured.Schedules[schedule.ActionBackup]; ok {
-		members, err := loadGroupProfiles(configDir, configured)
-		if err != nil {
-			return err
-		}
-		if err := validateScheduledMembers(members, schedule.ActionBackup); err != nil {
-			return err
-		}
-	}
-	declared := make(map[string]struct{}, len(configured.Schedules))
-	actions := make([]string, 0, len(configured.Schedules))
-	for action := range configured.Schedules {
-		actions = append(actions, action)
-	}
-	sort.Strings(actions)
-	for _, action := range actions {
-		item := configured.Schedules[action]
-		declared[action] = struct{}{}
-		spec := schedule.Spec{Name: configured.Name, TargetType: schedule.TargetGroup, Action: action, Backend: item.Backend, Executable: executable, ConfigDir: configDir, Expressions: []string{item.Cron}, CatchUp: item.CatchUp, Prune: item.Prune, Permission: schedule.PermissionUser, Enabled: true, Start: true, DryRun: dryRun}
-		installed, err := schedule.LoadTargetAction(configDir, schedule.TargetGroup, configured.Name, action)
-		if err == nil {
-			preserveSchedulePolicy(&spec, installed)
-		} else if !errors.Is(err, schedule.ErrNotInstalled) {
-			return err
-		}
-		state, err := manager.InstallSpec(ctx, spec)
-		if err != nil {
-			return fmt.Errorf("cannot reconcile group %s %s schedule: %w", configured.Name, action, err)
-		}
-		if dryRun {
-			if err := writeOutput(cli.stdout, "# group %s %s\n%s", configured.Name, action, state.Rendered); err != nil {
-				return err
-			}
-		} else if err := writeOutput(cli.stdout, "Reconciled %s schedule for group %s\n", action, configured.Name); err != nil {
-			return err
-		}
-	}
-	for _, managed := range managedaction.All() {
-		action := string(managed)
-		if _, ok := declared[action]; ok {
-			continue
-		}
-		if _, err := schedule.LoadTargetAction(configDir, schedule.TargetGroup, configured.Name, action); errors.Is(err, schedule.ErrNotInstalled) {
-			continue
-		} else if err != nil {
-			return err
-		}
-		if dryRun {
-			if err := writeOutput(cli.stdout, "Would remove %s schedule for group %s\n", action, configured.Name); err != nil {
-				return err
-			}
-		} else if err := manager.RemoveTargetAction(ctx, configDir, schedule.TargetGroup, configured.Name, action); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (cli *commandLine) reconcileProfileSchedules(ctx context.Context, manager schedule.Manager, configDir, executable string, backupProfile profile.Profile, dryRun bool) error {
-	if backupProfile.Schedule != nil {
-		if err := validateScheduledMembers([]profile.Profile{backupProfile}, schedule.ActionBackup); err != nil {
-			return err
-		}
-	}
-	specs, err := declaredScheduleSpecs(configDir, executable, backupProfile, dryRun)
-	if err != nil {
-		return err
-	}
-	for _, spec := range specs {
-		state, err := manager.InstallSpec(ctx, spec)
-		if err != nil {
-			return fmt.Errorf("cannot reconcile %s %s schedule: %w", backupProfile.Name, spec.Action, err)
-		}
-		if dryRun {
-			if err := writeOutput(cli.stdout, "# %s %s\n%s", backupProfile.Name, spec.Action, state.Rendered); err != nil {
-				return err
-			}
-		} else if err := writeOutput(cli.stdout, "Reconciled %s schedule for %s\n", spec.Action, backupProfile.Name); err != nil {
-			return err
-		}
-	}
-	var undeclared []string
-	if backupProfile.Schedule == nil {
-		undeclared = append(undeclared, schedule.ActionBackup)
-	}
-	if backupProfile.Forget == nil {
-		undeclared = append(undeclared, schedule.ActionForget)
-	}
-	for _, action := range undeclared {
-		if _, err := schedule.LoadAction(configDir, backupProfile.Name, action); errors.Is(err, schedule.ErrNotInstalled) {
-			continue
-		} else if err != nil {
-			return err
-		}
-		if dryRun {
-			if err := writeOutput(cli.stdout, "Would remove %s schedule for %s\n", action, backupProfile.Name); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := manager.RemoveAction(ctx, configDir, backupProfile.Name, action); err != nil {
-			return err
-		}
-		if err := writeOutput(cli.stdout, "Removed undeclared %s schedule for %s\n", action, backupProfile.Name); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func declaredScheduleSpecs(configDir, executable string, backupProfile profile.Profile, dryRun bool) ([]schedule.Spec, error) {
-	var specs []schedule.Spec
-	if configured := backupProfile.Schedule; configured != nil {
-		specs = append(specs, schedule.Spec{
-			Name: backupProfile.Name, Action: schedule.ActionBackup, Backend: configured.Backend,
-			Executable: executable, ConfigDir: configDir, Expressions: []string{configured.Cron},
-			CatchUp: configured.CatchUp,
-		})
-	}
-	if configured := backupProfile.Forget; configured != nil {
-		specs = append(specs, schedule.Spec{
-			Name: backupProfile.Name, Action: schedule.ActionForget, Backend: configured.Backend,
-			Executable: executable, ConfigDir: configDir, Expressions: []string{configured.Cron},
-			CatchUp: configured.CatchUp, Prune: configured.Prune,
-		})
-	}
-	for i := range specs {
-		specs[i].Permission = schedule.PermissionUser
-		specs[i].Enabled = true
-		specs[i].Start = true
-		specs[i].DryRun = dryRun
-		installed, err := schedule.LoadAction(configDir, backupProfile.Name, specs[i].Action)
-		if errors.Is(err, schedule.ErrNotInstalled) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		preserveSchedulePolicy(&specs[i], installed)
-	}
-	return specs, nil
-}
-
-func preserveSchedulePolicy(spec *schedule.Spec, installed schedule.State) {
-	environmentPath := installed.EnvironmentPath
-	spec.EnvironmentPath = &environmentPath
-	spec.Permission = installed.Permission
-	spec.CronFile = installed.CronFile
-	spec.User = installed.User
-	spec.Priority = installed.Priority
-	spec.Log = installed.Log
-	spec.LockMode = installed.LockMode
-	spec.LockWait = installed.LockWait
-	spec.Enabled = installed.Enabled
-	spec.Start = installed.Start
-	spec.Network = installed.Network
-	spec.ACPower = installed.ACPower
 }
 
 func (cli *commandLine) scheduleRunCommand() *cobra.Command {
@@ -482,7 +321,7 @@ func (cli *commandLine) scheduleRunCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			due, err := app.ScheduledRun(command.Context(), cli.newRunner, cli.newScheduleManager(), configDir, backupProfile, action, cli.now, cli.stdout)
+			due, err := cli.service.ScheduledRun(command.Context(), cli.newScheduleManager(), configDir, backupProfile, action, cli.stdout)
 			if err != nil {
 				return err
 			}
@@ -498,65 +337,14 @@ func (cli *commandLine) scheduleRunCommand() *cobra.Command {
 }
 
 func (cli *commandLine) runScheduledGroup(ctx context.Context, configDir, name, action string) error {
-	_, configured, profiles, err := cli.loadGroup(name)
+	due, err := cli.service.ScheduledGroup(ctx, cli.newScheduleManager(), configDir, name, action, cli.stdout)
 	if err != nil {
 		return err
 	}
-	state, err := schedule.LoadTargetAction(configDir, schedule.TargetGroup, name, action)
-	if err != nil {
-		return err
+	if !due {
+		return writeOutput(cli.stdout, "Scheduled %s for group %s is not due\n", action, name)
 	}
-	if err := cli.newScheduleManager().Verify(ctx, state); err != nil {
-		return err
-	}
-	if err := validateScheduledMembers(profiles, action); err != nil {
-		return err
-	}
-	for _, member := range profiles {
-		if groupActionDryRun(member, action) {
-			return fmt.Errorf("scheduled %s cannot use a configured Restic dry-run option in profile %s", action, member.Name)
-		}
-	}
-	wait := time.Duration(0)
-	if state.LockMode == schedule.LockWait {
-		wait, err = time.ParseDuration(state.LockWait)
-		if err != nil {
-			return err
-		}
-	}
-	recorder, due, err := runstatus.BeginGroupActionIf(ctx, configDir, name, action, wait, cli.now, func(lastSuccess *time.Time) (bool, error) {
-		if !state.CatchUp {
-			return true, nil
-		}
-		if lastSuccess == nil {
-			lastSuccess = &state.Installed
-		}
-		for _, expression := range state.Expressions {
-			due, dueErr := cronexpr.Due(expression, lastSuccess, cli.now())
-			if dueErr != nil || due {
-				return due, dueErr
-			}
-		}
-		return false, nil
-	})
-	if err != nil || !due {
-		if !due && err == nil {
-			return writeOutput(cli.stdout, "Scheduled %s for group %s is not due\n", action, name)
-		}
-		return err
-	}
-	var failures []error
-	for _, member := range profiles {
-		memberErr := cli.runGroupMember(app.WithScheduledExecution(ctx), configDir, member, action, false, state.Prune)
-		if memberErr != nil {
-			failures = append(failures, fmt.Errorf("profile %s: %w", member.Name, memberErr))
-			if ctx.Err() != nil || errors.Is(memberErr, context.Canceled) || errors.Is(memberErr, context.DeadlineExceeded) || !configured.ContinueOnError {
-				break
-			}
-		}
-	}
-	runErr := errors.Join(failures...)
-	return errors.Join(runErr, recorder.Finish(runErr, cli.now()))
+	return nil
 }
 
 func (cli *commandLine) scheduleRemoveCommand() *cobra.Command {
@@ -849,17 +637,22 @@ func writeJSON(writer io.Writer, value any) error {
 	return nil
 }
 
-func validateScheduledMembers(members []profile.Profile, action string) error {
-	if action != schedule.ActionBackup {
-		return nil
+func (cli *commandLine) reportScheduleChange(change app.ScheduleChange) error {
+	name := change.Name
+	if change.Group {
+		name = "group " + name
 	}
-	for _, member := range members {
-		if err := profile.ValidateScheduledBackup(member); err != nil {
-			return fmt.Errorf("profile %s: %w", member.Name, err)
+	if change.Operation == "install" {
+		if change.DryRun {
+			return writeOutput(cli.stdout, "# %s %s\n%s", name, change.Action, change.Rendered)
 		}
-		if err := app.ValidateDatabaseTools(member); err != nil {
-			return fmt.Errorf("profile %s: %w", member.Name, err)
-		}
+		return writeOutput(cli.stdout, "Reconciled %s schedule for %s\n", change.Action, name)
+	}
+	if change.DryRun {
+		return writeOutput(cli.stdout, "Would remove %s schedule for %s\n", change.Action, name)
+	}
+	if !change.Group {
+		return writeOutput(cli.stdout, "Removed undeclared %s schedule for %s\n", change.Action, name)
 	}
 	return nil
 }

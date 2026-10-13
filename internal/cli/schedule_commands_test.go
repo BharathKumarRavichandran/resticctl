@@ -50,7 +50,7 @@ func TestBackupRecordsStatusAndStatusCommandReadsIt(t *testing.T) {
 	runner := &recordingRunner{}
 	var output bytes.Buffer
 	cli := newTestCommandLine(&output, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return runner, nil }
+	cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
 
 	statusCode, err := cli.run(context.Background(), []string{"backup", "example", "--config-dir", directory})
 	if err != nil || statusCode != 0 {
@@ -323,7 +323,7 @@ func TestDryRunDoesNotReplaceLastBackupStatus(t *testing.T) {
 	}
 	runner := &recordingRunner{}
 	cli := newTestCommandLine(io.Discard, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return runner, nil }
+	cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
 	statusCode, err := cli.run(context.Background(), []string{"backup", "example", "--dry-run", "--config-dir", directory})
 	if err != nil || statusCode != 0 {
 		t.Fatalf("dry-run status=%d error=%v", statusCode, err)
@@ -420,9 +420,9 @@ func TestScheduleRunSkipsCurrentAndRunsOverdueBackup(t *testing.T) {
 	runner := &recordingRunner{}
 	var output bytes.Buffer
 	cli := newTestCommandLine(&output, io.Discard)
-	cli.newRunner = func() (app.Runner, error) { return runner, nil }
+	cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
 	cli.newScheduleManager = func() schedule.Manager { return manager }
-	cli.now = func() time.Time { return installedAt.Add(time.Hour) }
+	cli.service.Now = func() time.Time { return installedAt.Add(time.Hour) }
 
 	statusCode, err := cli.run(context.Background(), []string{"schedule", "run", "example", "--config-dir", directory})
 	if err != nil || statusCode != 0 {
@@ -433,7 +433,7 @@ func TestScheduleRunSkipsCurrentAndRunsOverdueBackup(t *testing.T) {
 	}
 
 	output.Reset()
-	cli.now = func() time.Time { return installedAt.Add(24*time.Hour + time.Minute) }
+	cli.service.Now = func() time.Time { return installedAt.Add(24*time.Hour + time.Minute) }
 	statusCode, err = cli.run(context.Background(), []string{"schedule", "run", "example", "--config-dir", directory})
 	if err != nil || statusCode != 0 {
 		t.Fatalf("overdue status=%d error=%v", statusCode, err)
@@ -456,8 +456,8 @@ func TestScheduledForgetUsesProfileAliasAndPrune(t *testing.T) {
 	cli := newTestCommandLine(io.Discard, io.Discard)
 	cli.newScheduleManager = func() schedule.Manager { return manager }
 	cli.executable = func() (string, error) { return "/usr/local/bin/resticctl", nil }
-	cli.newRunner = func() (app.Runner, error) { return runner, nil }
-	cli.now = func() time.Time { return now.Add(24*time.Hour + time.Minute) }
+	cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
+	cli.service.Now = func() time.Time { return now.Add(24*time.Hour + time.Minute) }
 
 	statusCode, err := cli.run(context.Background(), []string{"schedule", "install", "example", "forget", "--config-dir", directory})
 	if err != nil || statusCode != 0 {
@@ -631,25 +631,6 @@ func setCLIProfileForget(t *testing.T, directory string, configured *profile.For
 	}
 }
 
-func TestRenameScheduleMovesOnlyManagedMonitoringLog(t *testing.T) {
-	configDir := t.TempDir()
-	for _, managed := range []bool{false, true} {
-		log := filepath.Join(configDir, "monitoring", "example", "backup.log")
-		if !managed {
-			log = filepath.Join(configDir, "external", "backup.log")
-		}
-		state := schedule.State{Profile: "example", Action: schedule.ActionBackup, Log: log}
-		spec := renameScheduleSpec(configDir, "renamed", state)
-		want := log
-		if managed {
-			want = filepath.Join(configDir, "monitoring", "renamed", "backup.log")
-		}
-		if spec.Log != want {
-			t.Fatalf("log=%s want=%s", spec.Log, want)
-		}
-	}
-}
-
 func TestScheduleInstallRejectsStdinOnlyProfilesAndGroups(t *testing.T) {
 	for _, groupTarget := range []bool{false, true} {
 		name := "profile"
@@ -683,14 +664,5 @@ func TestScheduleInstallRejectsStdinOnlyProfilesAndGroups(t *testing.T) {
 				t.Fatalf("scheduler mutated: %v", executor.executions)
 			}
 		})
-	}
-}
-
-func TestPreserveSchedulePolicyIncludesPath(t *testing.T) {
-	state := schedule.State{EnvironmentPath: "recorded-path"}
-	var spec schedule.Spec
-	preserveSchedulePolicy(&spec, state)
-	if spec.EnvironmentPath == nil || *spec.EnvironmentPath != "recorded-path" {
-		t.Fatalf("PATH=%v", spec.EnvironmentPath)
 	}
 }

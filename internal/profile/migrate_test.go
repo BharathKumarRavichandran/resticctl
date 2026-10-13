@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"resticctl/internal/target"
 )
 
 func TestForCopyTarget(t *testing.T) {
@@ -148,7 +150,7 @@ func TestCutoverRejectsDisabledRollbackTarget(t *testing.T) {
 
 func TestCutoverRejectsOverlongRollbackNameBeforeCreatingLock(t *testing.T) {
 	directory := t.TempDir()
-	_, err := Cutover(directory, "home", strings.Repeat("a", maxNameLength))
+	_, err := Cutover(directory, "home", strings.Repeat("a", target.MaxNameLength))
 	if err == nil || !strings.Contains(err.Error(), "valid rollback copy target name") {
 		t.Fatalf("Cutover error = %v", err)
 	}
