@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"unicode"
 )
 
 func validateRepositoryCredentials(credentials *Credentials, base, label string) error {
@@ -176,7 +177,7 @@ func rejectDuplicateJSONKeys(data []byte) error {
 				if !ok {
 					return errors.New("JSON object key is not a string")
 				}
-				normalized := strings.ToLower(key)
+				normalized := strings.Map(foldRune, key)
 				if _, exists := seen[normalized]; exists {
 					return fmt.Errorf("duplicate JSON field %q", key)
 				}
@@ -207,4 +208,15 @@ func rejectDuplicateJSONKeys(data []byte) error {
 		return err
 	}
 	return nil
+}
+
+// foldRune matches encoding/json's case-insensitive field matching.
+func foldRune(r rune) rune {
+	for {
+		next := unicode.SimpleFold(r)
+		if next <= r {
+			return next
+		}
+		r = next
+	}
 }
