@@ -962,6 +962,8 @@ logging, or `backup_statistics` to `false` to disable backup statistics.
 Set `"monitoring": null` to disable all monitoring exports. Prometheus textfiles
 require a collector to scrape them; no monitoring server is installed.
 Textfiles retain the latest result for each profile, command, and copy destination.
+`resticctl_run_last_success_timestamp_seconds` keeps the time of the latest
+successful run, so alerts can detect missed backups even after failed runs.
 Copy destinations use separate Pushgateway groups, with `profile`, `command`,
 `target_type`, and `target_name` grouping labels supplied by resticctl. Removed
 destinations remain in the textfile or Pushgateway until those metrics are cleared.

@@ -259,6 +259,9 @@ func prometheus(status runstatus.Status) string {
 	if status.FinishedAt != nil {
 		fmt.Fprintf(&result, "# TYPE resticctl_run_finished_timestamp_seconds gauge\nresticctl_run_finished_timestamp_seconds{%s} %d\n", labels, status.FinishedAt.Unix())
 	}
+	if status.LastSuccessAt != nil {
+		fmt.Fprintf(&result, "# HELP resticctl_run_last_success_timestamp_seconds When the latest successful run finished.\n# TYPE resticctl_run_last_success_timestamp_seconds gauge\nresticctl_run_last_success_timestamp_seconds{%s} %d\n", labels, status.LastSuccessAt.Unix())
+	}
 	if status.ExitCode != nil {
 		fmt.Fprintf(&result, "# TYPE resticctl_run_exit_code gauge\nresticctl_run_exit_code{%s} %d\n", labels, *status.ExitCode)
 	}
