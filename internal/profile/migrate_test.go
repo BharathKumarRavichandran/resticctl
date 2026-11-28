@@ -162,3 +162,32 @@ func TestCutoverRejectsOverlongRollbackNameBeforeCreatingLock(t *testing.T) {
 		t.Fatal("invalid cutover created files")
 	}
 }
+
+func TestCutoverKeepsTargetPrivateOverlaySecretsOutOfProfile(t *testing.T) {
+	directory := t.TempDir()
+	writePrivate(t, filepath.Join(directory, "target.private.json"),
+		`{"repository":"rest:https://user:url-secret@host/repo","credentials":{"environment":{"AWS_SECRET_ACCESS_KEY":"aws-secret"},"password":{"value":"password-secret"}}}`)
+	writePrivate(t, filepath.Join(directory, "home.json"), `{
+      "repository":"local:source", "credentials":{"password":{"command":["pass","show","source"]}},
+      "backup_paths":["."],
+      "copies":{"offsite":{"private_file":"target.private.json"}}}`)
+	if _, err := Cutover(directory, "home", "offsite"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(directory, "home.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"url-secret", "aws-secret", "password-secret"} {
+		if strings.Contains(string(data), secret) {
+			t.Errorf("public profile contains overlay secret %q:\n%s", secret, data)
+		}
+	}
+	loaded, err := Load(directory, "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Repository != "rest:https://user:url-secret@host/repo" || loaded.Credentials.Password.Value != "password-secret" || loaded.Credentials.Environment["AWS_SECRET_ACCESS_KEY"] != "aws-secret" {
+		t.Fatalf("promoted profile = %#v", loaded)
+	}
+}

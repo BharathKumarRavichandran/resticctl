@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -93,6 +94,10 @@ func cutover(configDir, name, targetName string, verified *Profile) (string, err
 		if _, declared := copies[targetName]; !declared {
 			return fmt.Errorf("migration cutover requires copy target %q to be declared by the selected profile", targetName)
 		}
+		promoted, err := declaredCopyTarget(configDir, name, targetName)
+		if err != nil {
+			return err
+		}
 		for configuredName := range copies {
 			if strings.EqualFold(configuredName, rollbackName) {
 				return fmt.Errorf("rollback copy target %q is already declared", rollbackName)
@@ -115,17 +120,27 @@ func cutover(configDir, name, targetName string, verified *Profile) (string, err
 		if err != nil {
 			return err
 		}
-		document[matchingJSONKey(document, "repository")] = mustMarshal(target.Repository)
-		encodedCredentials, err := json.Marshal(target.Credentials)
-		if err != nil {
-			return err
+		// Promote the declared target fields rather than its merged values, so a
+		// private_file overlay stays the only place that holds its secrets.
+		for _, field := range []string{"repository", "credentials", "private_file"} {
+			key := matchingJSONKey(document, field)
+			if raw, ok := promoted[matchingJSONKey(promoted, field)]; ok {
+				document[key] = raw
+			} else {
+				delete(document, key)
+			}
 		}
-		document[matchingJSONKey(document, "credentials")] = encodedCredentials
 		document[matchingJSONKey(document, "copies")] = encodedCopies
 		if err := writeDocument(profilePath, document); err != nil {
 			return err
 		}
-		if _, err := Load(configDir, name); err != nil {
+		promotedProfile, err := Load(configDir, name)
+		if err == nil && (promotedProfile.Repository != target.Repository ||
+			!reflect.DeepEqual(promotedProfile.Credentials.Password, target.Credentials.Password) ||
+			!maps.Equal(promotedProfile.Credentials.Environment, target.Credentials.Environment)) {
+			err = errors.New("promoted repository or credentials differ from the copy target")
+		}
+		if err != nil {
 			restoreErr := writeDocument(profilePath, original)
 			return errors.Join(fmt.Errorf("cutover produced an invalid profile: %w", err), restoreErr)
 		}
@@ -137,15 +152,28 @@ func cutover(configDir, name, targetName string, verified *Profile) (string, err
 	return rollbackName, nil
 }
 
+// declaredCopyTarget returns the target's fields after inheritance but before
+// its private_file overlay is merged in.
+func declaredCopyTarget(configDir, name, targetName string) (map[string]json.RawMessage, error) {
+	merged, err := resolveDocument(configDir, name, nil)
+	if err != nil {
+		return nil, err
+	}
+	var copies map[string]json.RawMessage
+	if err := json.Unmarshal(merged[matchingJSONKey(merged, "copies")], &copies); err != nil {
+		return nil, fmt.Errorf("cannot decode copies: %w", err)
+	}
+	var declared map[string]json.RawMessage
+	if err := json.Unmarshal(copies[targetName], &declared); err != nil {
+		return nil, fmt.Errorf("cannot decode copy target %q: %w", targetName, err)
+	}
+	return declared, nil
+}
+
 func cloneDocument(document map[string]json.RawMessage) map[string]json.RawMessage {
 	result := make(map[string]json.RawMessage, len(document))
 	for key, value := range document {
 		result[key] = append(json.RawMessage(nil), value...)
 	}
 	return result
-}
-
-func mustMarshal(value string) json.RawMessage {
-	encoded, _ := json.Marshal(value)
-	return encoded
 }

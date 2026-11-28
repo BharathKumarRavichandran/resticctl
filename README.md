@@ -709,8 +709,9 @@ bandwidth, and cloud egress. The temporary plaintext is removed after success,
 failure, or cancellation, and profile restore arguments cannot redirect it.
 
 Cutover requires inline source credentials declared by the selected profile.
-The destination may use inline credentials or a private overlay; cutover writes
-its resolved repository credentials into the profile with private permissions.
+The destination may use inline credentials or a private overlay. Cutover
+promotes the destination's declared fields, so an overlay's `private_file`
+reference moves to the profile and its secrets stay in the overlay.
 Source profiles using private overlays must be cut over manually after
 verification to preserve their database deployment overrides. Cutover rejects
 configuration changes made during verification; rerun it with the updated
