@@ -11,7 +11,8 @@ import (
 )
 
 func ValidateName(name string) error {
-	if !isPortableName(name) {
+	lower := strings.ToLower(name)
+	if !isPortableName(name) || strings.HasSuffix(lower, ".private") || strings.HasSuffix(lower, ".credentials") {
 		return fmt.Errorf("invalid profile name: %s", name)
 	}
 	return nil
