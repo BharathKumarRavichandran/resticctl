@@ -163,6 +163,9 @@ func (service *Service) RunCopy(ctx context.Context, configDir string, backupPro
 // RunRecordedRestic executes a raw monitored action while preserving the same
 // status, warning, and notification semantics as first-class commands.
 func (service *Service) RunRecordedRestic(ctx context.Context, configDir string, backupProfile profile.Profile, command string, arguments []string, output io.Writer) error {
+	if err := validateRawRestic(command, arguments); err != nil {
+		return err
+	}
 	return service.runWithPolicy(ctx, backupProfile, repositoryIsRemote(backupProfile.Repository), func(runCtx context.Context, runner Runner) error {
 		if command == "backup" && backupProfile.Monitoring.BackupStatistics {
 			if _, ok := runner.(ResultRunner); !ok {

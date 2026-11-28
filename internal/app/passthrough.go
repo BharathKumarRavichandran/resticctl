@@ -11,16 +11,20 @@ import (
 // RunRestic executes a supported restic command with profile-independent
 // arguments. Repository and credential flags remain controlled by the client.
 func RunRestic(ctx context.Context, runner ResticRunner, backupProfile profile.Profile, command string, arguments []string) error {
+	if err := validateRawRestic(command, arguments); err != nil {
+		return err
+	}
+	return invokeRestic(ctx, runner, backupProfile, configuredResticArguments(backupProfile, command, arguments), "")
+}
+
+func validateRawRestic(command string, arguments []string) error {
 	if !profile.IsSupportedResticCommand(command) || strings.Contains(command, " ") {
 		return fmt.Errorf("unsupported restic command %q", command)
 	}
 	if err := validateResticArguments(command, arguments); err != nil {
 		return err
 	}
-	if err := validateResticSubcommand(command, arguments); err != nil {
-		return err
-	}
-	return invokeRestic(ctx, runner, backupProfile, configuredResticArguments(backupProfile, command, arguments), "")
+	return validateResticSubcommand(command, arguments)
 }
 
 func validateResticSubcommand(command string, arguments []string) error {

@@ -520,3 +520,35 @@ func TestManagedActionCatalogHasExecutableWorkflows(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordedResticRejectsReservedArgumentBeforeRecording(t *testing.T) {
+	directory := t.TempDir()
+	runner := &recordingRunner{}
+	var events []capturedMonitoringEvent
+	service := NewService(func() (Runner, error) { return runner, nil }, time.Now)
+	service.NewReporter = func(profile.Profile, io.Writer) Reporter { return capturingReporter{events: &events} }
+	configured := profile.Profile{Name: "example", Repository: "local:repo"}
+	err := service.RunRecordedRestic(context.Background(), directory, configured, "check", []string{"--repo", "/elsewhere"}, io.Discard)
+	if err == nil || len(runner.runs) != 0 {
+		t.Fatalf("err=%v runs=%d", err, len(runner.runs))
+	}
+	if status, loadErr := runstatus.LoadAction(directory, "example", "check"); !errors.Is(loadErr, runstatus.ErrNotRecorded) {
+		t.Fatalf("rejected arguments were recorded as a run: status=%+v err=%v", status, loadErr)
+	}
+	if len(events) != 0 {
+		t.Fatalf("rejected arguments sent monitoring events: %+v", events)
+	}
+}
+
+func TestRecordedResticRejectsReservedArgumentBeforeLockRecovery(t *testing.T) {
+	runner := &recoveryClockRunner{}
+	service := NewService(func() (Runner, error) { return runner, nil }, time.Now)
+	configured := profile.Profile{Name: "example", Repository: "local:repo",
+		Runtime: profile.Runtime{RepositoryLockRecovery: &profile.RepositoryRecovery{Enabled: true, MinAge: "1h"}}}
+	if err := service.RunRecordedRestic(context.Background(), t.TempDir(), configured, "check", []string{"--password-file", "/x"}, io.Discard); err == nil {
+		t.Fatal("expected reserved argument rejection")
+	}
+	if !runner.recoveredAt.IsZero() {
+		t.Fatal("repository lock recovery ran for rejected arguments")
+	}
+}
