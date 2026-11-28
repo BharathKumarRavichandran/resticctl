@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"resticctl/internal/configlock"
@@ -79,15 +80,45 @@ func renameProfileLocked(configDir, oldName, newName string) ([]string, error) {
 	err := configlock.With(filepath.Join(configDir, ".resticctl.lock"), func() error {
 		profileLock := filepath.Join(profile.Dir(configDir), oldName+".json.lock")
 		return configlock.With(profileLock, func() error {
-			updates, err := planProfileRename(configDir, oldName, newName)
+			planned, err := planProfileRename(configDir, oldName, newName)
 			if err != nil {
 				return err
 			}
-			changes = describeRenameUpdates(updates)
-			return applyRenameUpdates(configDir, updates)
+			// Profile and group writers lock only their own file, so rewrite
+			// referencing files under those locks and re-plan once they are held.
+			referencing := inPlaceRenamePaths(planned)
+			return withConfigLocks(referencing, func() error {
+				updates, err := planProfileRename(configDir, oldName, newName)
+				if err != nil {
+					return err
+				}
+				if !slices.Equal(inPlaceRenamePaths(updates), referencing) {
+					return errors.New("configuration changed during rename; retry")
+				}
+				changes = describeRenameUpdates(updates)
+				return applyRenameUpdates(configDir, updates)
+			})
 		})
 	})
 	return changes, err
+}
+
+func inPlaceRenamePaths(updates []renameUpdate) []string {
+	var paths []string
+	for _, update := range updates {
+		if update.source == update.destination {
+			paths = append(paths, update.source)
+		}
+	}
+	slices.Sort(paths)
+	return slices.Compact(paths)
+}
+
+func withConfigLocks(paths []string, run func() error) error {
+	if len(paths) == 0 {
+		return run()
+	}
+	return configlock.With(paths[0]+".lock", func() error { return withConfigLocks(paths[1:], run) })
 }
 
 func describeRenameUpdates(updates []renameUpdate) []string {
