@@ -924,7 +924,10 @@ Cron has no separate activation step, so either flag installs the job's lines
 commented out with a `# disabled:` prefix; reinstall without the flags to
 activate it.
 Equivalent calendar expressions are installed once, day-of-week `7` means
-Sunday, and expressions that can never fire are rejected.
+Sunday, and expressions that can never fire are rejected. As in standard cron, a
+day field starting with `*` (such as `*/2`) must match together with the other
+day field, so `0 0 */2 * 1` runs only on odd-numbered days that are Mondays.
+Two restricted day fields, such as `0 0 1 * 1`, match when either matches.
 
 `--priority background`, `--log`, `--lock-mode wait --lock-wait <duration>`,
 `--require-network`, and `--require-ac-power` configure execution policy.

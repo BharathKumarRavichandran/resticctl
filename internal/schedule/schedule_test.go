@@ -536,7 +536,7 @@ func TestNativeBackendsRejectCronDayFieldORSemantics(t *testing.T) {
 }
 
 func TestSystemdAcceptsWildcardDayForms(t *testing.T) {
-	for _, expression := range []string{"0 0 ? * MON", "0 0 */1 * MON", "0 0 1,* * MON", "0 0 1 * */1"} {
+	for _, expression := range []string{"0 0 ? * MON", "0 0 */1 * MON", "0 0 */2 * MON", "0 0 1 * */1"} {
 		t.Run(expression, func(t *testing.T) {
 			directory := t.TempDir()
 			executor := &fakeExecutor{}

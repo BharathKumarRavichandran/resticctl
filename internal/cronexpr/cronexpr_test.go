@@ -75,8 +75,9 @@ func TestHasRestrictedDayFields(t *testing.T) {
 		{"0 0 ? * MON", false},
 		{"0 0 */1 * MON", false},
 		{"0 0 1 * */1", false},
-		{"0 0 */2 * MON", true},
-		{"0 0 1,* * MON", false},
+		{"0 0 */2 * MON", false},
+		{"0 0 1 * */2", false},
+		{"0 0 1,* * MON", true},
 	} {
 		got, err := HasRestrictedDayFields(test.expression)
 		if err != nil || got != test.want {
