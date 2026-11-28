@@ -35,16 +35,35 @@ func (service *Service) RunAction(ctx context.Context, configDir string, configu
 	if err := validateActionOptions(action, dryRun, prune); err != nil {
 		return err
 	}
-	return service.runWithPolicy(ctx, configured, actionIsRemote(configured, action), func(runCtx context.Context, runner Runner) error {
+	remote := actionIsRemote(configured, action)
+	prepare := func(runner Runner) (func(context.Context) error, error) {
 		run, err := service.actionWorkflow(configDir, runner, configured, action, dryRun, prune, output)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		operation := func(ctx context.Context) error {
+		return func(ctx context.Context) error {
 			if err := service.recoverRepositoryLocks(ctx, runner, configured, dryRun); err != nil {
 				return err
 			}
 			return run(ctx)
+		}, nil
+	}
+	if !dryRun && isScheduledExecution(ctx) {
+		// Like ScheduledRun, record outside host policy so scheduled rejections reach status and monitoring.
+		return service.recordRun(ctx, configDir, configured, action, output, func(recordCtx context.Context) error {
+			return service.runWithPolicy(recordCtx, configured, remote, func(runCtx context.Context, runner Runner) error {
+				operation, err := prepare(runner)
+				if err != nil {
+					return err
+				}
+				return operation(runCtx)
+			})
+		})
+	}
+	return service.runWithPolicy(ctx, configured, remote, func(runCtx context.Context, runner Runner) error {
+		operation, err := prepare(runner)
+		if err != nil {
+			return err
 		}
 		if dryRun {
 			return operation(runCtx)
