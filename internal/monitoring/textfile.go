@@ -51,17 +51,13 @@ func writePrometheus(ctx context.Context, path string, status runstatus.Status) 
 
 func mergePrometheus(previous string, status runstatus.Status) string {
 	labels := "{" + metricLabels(status) + "}"
-	legacy := status
-	legacy.TargetType, legacy.TargetName = "", ""
-	legacyLabels := "{" + metricLabels(legacy) + "}"
 	// Replace every sample for this identity, including optional metrics that
-	// are absent in the new result. Remove old unlabeled copy samples too.
+	// are absent in the new result.
 	var retained strings.Builder
 	for _, line := range strings.Split(previous, "\n") {
 		if strings.HasPrefix(line, "resticctl_") {
 			index := strings.IndexByte(line, '{')
-			if index >= 0 && (strings.HasPrefix(line[index:], labels) ||
-				(status.TargetType == "copy" && strings.HasPrefix(line[index:], legacyLabels))) {
+			if index >= 0 && strings.HasPrefix(line[index:], labels) {
 				continue
 			}
 		}

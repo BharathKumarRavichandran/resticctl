@@ -94,13 +94,3 @@ func TestTextfileLockWaitRespectsContext(t *testing.T) {
 		t.Fatalf("cancelled export wrote textfile: %v", err)
 	}
 }
-
-func TestTextfileRemovesLegacyCopySamples(t *testing.T) {
-	legacy := runstatus.Status{Profile: "example", Command: "copy", State: "succeeded"}
-	current := legacy
-	current.TargetType, current.TargetName = "copy", "local"
-	metrics := mergePrometheus(prometheus(legacy), current)
-	if strings.Contains(metrics, "{"+metricLabels(legacy)+"}") || !strings.Contains(metrics, "{"+metricLabels(current)+"}") {
-		t.Fatalf("legacy migration failed: %s", metrics)
-	}
-}
