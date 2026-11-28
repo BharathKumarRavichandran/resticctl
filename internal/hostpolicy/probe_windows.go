@@ -5,7 +5,6 @@ package hostpolicy
 import (
 	"context"
 	"errors"
-	"net"
 	"runtime"
 	"unsafe"
 
@@ -51,18 +50,7 @@ func (systemProbe) OnACPower() (bool, error) {
 	return status.ACLineStatus == 1, nil
 }
 
-func (systemProbe) NetworkOnline() (bool, error) {
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		return false, err
-	}
-	for _, iface := range interfaces {
-		if iface.Flags&net.FlagUp != 0 && iface.Flags&net.FlagLoopback == 0 {
-			return true, nil
-		}
-	}
-	return false, nil
-}
+func (systemProbe) NetworkOnline() (bool, error) { return networkOnline() }
 
 func (systemProbe) ProcessActive(pid int) (bool, error) {
 	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))

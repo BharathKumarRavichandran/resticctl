@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"strconv"
@@ -61,18 +60,7 @@ func (systemProbe) OnACPower() (bool, error) {
 	return false, errors.New("pmset returned an unknown power source")
 }
 
-func (systemProbe) NetworkOnline() (bool, error) {
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		return false, err
-	}
-	for _, iface := range interfaces {
-		if iface.Flags&net.FlagUp != 0 && iface.Flags&net.FlagLoopback == 0 {
-			return true, nil
-		}
-	}
-	return false, nil
-}
+func (systemProbe) NetworkOnline() (bool, error) { return networkOnline() }
 
 func (systemProbe) PreventSleep(ctx context.Context) (func() error, error) {
 	command := exec.CommandContext(ctx, "caffeinate", "-dimsu")

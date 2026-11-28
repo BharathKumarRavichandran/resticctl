@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,7 +41,12 @@ func (systemProbe) OnACPower() (bool, error) {
 	if len(matches) == 0 {
 		return false, errors.New("no AC power probe is available")
 	}
+	external := 0
 	for _, path := range matches {
+		if !externalSupply(filepath.Dir(path)) {
+			continue
+		}
+		external++
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return false, err
@@ -51,21 +55,30 @@ func (systemProbe) OnACPower() (bool, error) {
 			return true, nil
 		}
 	}
+	if external == 0 {
+		return false, errors.New("no AC power probe is available")
+	}
 	return false, nil
 }
 
-func (systemProbe) NetworkOnline() (bool, error) {
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		return false, err
+// Peripheral batteries, such as wireless mice, also report online=1, so
+// only system mains and USB chargers count as AC power.
+func externalSupply(directory string) bool {
+	attribute := func(name string) string {
+		data, _ := os.ReadFile(filepath.Join(directory, name))
+		return strings.TrimSpace(string(data))
 	}
-	for _, iface := range interfaces {
-		if iface.Flags&net.FlagUp != 0 && iface.Flags&net.FlagLoopback == 0 {
-			return true, nil
-		}
+	if attribute("scope") == "Device" {
+		return false
 	}
-	return false, nil
+	switch attribute("type") {
+	case "Mains", "USB", "USB_C", "USB_PD", "USB_PD_DRP":
+		return true
+	}
+	return false
 }
+
+func (systemProbe) NetworkOnline() (bool, error) { return networkOnline() }
 
 func (systemProbe) PreventSleep(ctx context.Context) (func() error, error) {
 	return startInhibitor(ctx, "systemd-inhibit", "--what=idle:sleep", "--mode=block", "--who=resticctl", "--why=backup job is running", "sleep", "infinity")
