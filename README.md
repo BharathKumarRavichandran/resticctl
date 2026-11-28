@@ -1025,7 +1025,11 @@ regular files and are bounded before loading.
 
 Restic exit code 3 is governed by `warning_policy`: `failure` returns a failed
 action, `warning` returns success with status state `warning`, and `success`
-returns success with state `succeeded`. All three retain
+returns success with state `succeeded`. When a failed action ends with a Restic
+exit code, resticctl exits with that code, so scripts can tell a partial
+snapshot (3) from a missing repository (10), a lock failure (11), or a wrong
+password (12). Its own failures exit with 1, usage errors with 2, and signals
+with 128 plus the signal number (130 on Windows). All three warning policies retain
 `restic_warning: true`; HTTP targets with phase `warning` act as non-fatal
 warning handlers. When `backup_statistics` is enabled, resticctl requests
 Restic JSON output and stores only aggregate counters and byte totals, never

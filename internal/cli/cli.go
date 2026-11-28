@@ -13,6 +13,7 @@ import (
 	"resticctl/internal/app"
 	"resticctl/internal/group"
 	"resticctl/internal/profile"
+	"resticctl/internal/restic"
 	"resticctl/internal/schedule"
 )
 
@@ -59,6 +60,10 @@ func (cli *commandLine) run(ctx context.Context, arguments []string) (int, error
 	if err := root.ExecuteContext(ctx); err != nil {
 		var executionErr *executionError
 		if errors.As(err, &executionErr) {
+			var exitErr *restic.ExitError
+			if errors.As(executionErr.cause, &exitErr) && exitErr.Code > 0 && exitErr.Code < 256 {
+				return exitErr.Code, executionErr.cause
+			}
 			return 1, executionErr.cause
 		}
 		if usageErr := cli.writeUsage(root, arguments); usageErr != nil {
@@ -77,12 +82,6 @@ func (cli *commandLine) rootCommand() *cobra.Command {
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		Args:          cobra.NoArgs,
-		RunE: func(command *cobra.Command, _ []string) error {
-			if err := command.Help(); err != nil {
-				return err
-			}
-			return errors.New("command is required")
-		},
 	}
 	root.SetOut(cli.stdout)
 	root.SetErr(cli.stderr)
@@ -118,7 +117,19 @@ func (cli *commandLine) rootCommand() *cobra.Command {
 		cli.statusCommand(),
 		cli.scheduleCommand(),
 	)
+	requireSubcommands(root)
 	return root
+}
+
+// A command group without RunE is not runnable, so cobra would print help,
+// skip its Args check, and exit 0 for a mistyped subcommand.
+func requireSubcommands(command *cobra.Command) {
+	if command.HasSubCommands() && command.RunE == nil && command.Run == nil {
+		command.RunE = func(*cobra.Command, []string) error { return errors.New("command is required") }
+	}
+	for _, child := range command.Commands() {
+		requireSubcommands(child)
+	}
 }
 
 func (cli *commandLine) executeForProfile(ctx context.Context, name string, action profileAction) error {

@@ -570,9 +570,17 @@ func (cli *commandLine) runCommand() *cobra.Command {
 		Short:              "Run a supported restic command",
 		Long:               "Run a supported restic command with arguments passed through unchanged. Repository and password flags are managed by resticctl. Use <restic-command> --help to show help from the installed Restic version.",
 		DisableFlagParsing: true,
-		Args:               cobra.MinimumNArgs(2),
-		ValidArgsFunction:  cli.completeFirstProfile,
+		Args: func(command *cobra.Command, arguments []string) error {
+			if isRunHelp(arguments) {
+				return nil
+			}
+			return cobra.MinimumNArgs(2)(command, arguments)
+		},
+		ValidArgsFunction: cli.completeFirstProfile,
 		RunE: execute(func(command *cobra.Command, arguments []string) error {
+			if isRunHelp(arguments) {
+				return command.Help()
+			}
 			arguments, err := cli.extractRunConfigDir(arguments)
 			if err != nil {
 				return err
@@ -600,6 +608,11 @@ func (cli *commandLine) runCommand() *cobra.Command {
 		}),
 	}
 	return command
+}
+
+// Flag parsing is disabled for run, so cobra never handles its own help flag.
+func isRunHelp(arguments []string) bool {
+	return len(arguments) == 1 && (arguments[0] == "-h" || arguments[0] == "--help")
 }
 
 func (cli *commandLine) extractRunConfigDir(arguments []string) ([]string, error) {
