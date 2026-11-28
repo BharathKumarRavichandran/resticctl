@@ -332,10 +332,22 @@ func resolve(configDir, name string, chain []string) (profileConfig, error) {
 		BackupStatistics:   true,
 		StatusFile:         "latest.json",
 		PrometheusTextfile: "metrics.prom",
-		Logs:               []LogDestination{{Type: "file", Path: "events.jsonl"}},
 	}}
 	if err := decodeStrictJSON(data, &configured); err != nil {
 		return profileConfig{}, fmt.Errorf("merge profile %s: %w", name, err)
+	}
+	// The default log is applied after decoding because encoding/json decodes
+	// into existing slice elements, which would leak its path into user entries.
+	var declared struct {
+		Monitoring *struct {
+			Logs json.RawMessage `json:"logs"`
+		} `json:"monitoring"`
+	}
+	if err := json.Unmarshal(data, &declared); err != nil {
+		return profileConfig{}, fmt.Errorf("merge profile %s: %w", name, err)
+	}
+	if configured.Monitoring != nil && (declared.Monitoring == nil || declared.Monitoring.Logs == nil) {
+		configured.Monitoring.Logs = []LogDestination{{Type: "file", Path: "events.jsonl"}}
 	}
 	if err := configured.normalizeDatabases(); err != nil {
 		return profileConfig{}, fmt.Errorf("invalid profile %s: %w", name, err)

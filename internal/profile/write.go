@@ -78,9 +78,9 @@ func writableDocument(profilePath string) (map[string]json.RawMessage, error) {
 	if err := file.Close(); err != nil {
 		return nil, fmt.Errorf("cannot close profile file %s: %w", profilePath, err)
 	}
-	data, err := os.ReadFile(profilePath)
+	data, _, err := readStrictJSONFile(profilePath, "profile")
 	if err != nil {
-		return nil, fmt.Errorf("cannot read profile file %s: %w", profilePath, err)
+		return nil, err
 	}
 	var configured profileConfig
 	if err := decodeStrictJSON(data, &configured); err != nil {
