@@ -25,6 +25,14 @@ func superviseTree(process *os.Process) (processTree, error) {
 	return processTree{pid: process.Pid}, nil
 }
 
+func (tree processTree) interrupt() (bool, error) {
+	err := syscall.Kill(-tree.pid, syscall.SIGINT)
+	if errors.Is(err, syscall.ESRCH) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (tree processTree) kill() error {
 	err := syscall.Kill(-tree.pid, syscall.SIGKILL)
 	if errors.Is(err, syscall.ESRCH) {

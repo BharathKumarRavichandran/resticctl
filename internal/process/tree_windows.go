@@ -84,6 +84,10 @@ func resumeProcess(pid int) error {
 	}
 }
 
+// The child shares no console process group with resticctl, so Windows has no
+// interrupt to deliver; cancellation terminates the job directly.
+func (processTree) interrupt() (bool, error) { return false, nil }
+
 func (tree processTree) kill() error {
 	if err := windows.TerminateJobObject(tree.job, 1); err != nil {
 		return fmt.Errorf("terminate process job: %w", err)

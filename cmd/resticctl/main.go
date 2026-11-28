@@ -34,10 +34,11 @@ func run() int {
 	signal.Notify(signals, handledSignals()...)
 	defer signal.Stop(signals)
 	var signalCode atomic.Int32
+	// Later signals stay captured so they cannot kill resticctl while it is
+	// still waiting for Restic to unlock and removing temporary secrets.
 	go func() {
 		sig := <-signals
 		signalCode.Store(int32(exitCodeForSignal(sig)))
-		signal.Stop(signals)
 		cancel()
 	}()
 

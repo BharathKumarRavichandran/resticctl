@@ -672,7 +672,10 @@ validation, workflow, or after hook fails, and `run_finally` runs on both
 success and failure. A hook failure is returned to the caller and stops later
 hooks in the same phase. Failure and finally hooks are still given a bounded
 opportunity to run after cancellation. Temporary database staging and Restic
-password files are cleaned before failure/finally processing.
+password files are cleaned before failure/finally processing. On Unix,
+cancellation interrupts Restic and its child processes first so Restic can
+release its repository lock, and kills them only if they are still running
+after 10 seconds. Repeated interrupt signals do not cut that cleanup short.
 
 ### `copy`
 
