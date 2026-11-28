@@ -161,11 +161,14 @@ type repositoryLock struct {
 }
 
 func (client *Client) RecoverRepositoryLocks(ctx context.Context, config Config, minimumAge time.Duration, dryRun bool, now time.Time) error {
-	var listed boundedBuffer
+	listed := limitedBuffer{limit: maximumSnapshotJSON}
 	if _, err := client.runInput(ctx, config, []string{"list", "locks"}, "", nil, client.stdin, &listed, io.Discard); err != nil {
 		return err
 	}
-	ids := strings.Fields(listed.String())
+	if listed.exceeded {
+		return fmt.Errorf("restic lock listing exceeds %d bytes", maximumSnapshotJSON)
+	}
+	ids := strings.Fields(string(listed.data))
 	if len(ids) == 0 {
 		return nil
 	}
