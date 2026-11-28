@@ -10,7 +10,10 @@ import (
 )
 
 func acquire(path string) (func() error, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, fmt.Errorf("configuration lock must not be a symbolic link: %s", path)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("cannot open configuration lock: %w", err)
 	}

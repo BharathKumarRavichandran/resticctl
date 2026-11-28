@@ -44,6 +44,11 @@ func MakePrivateDir(root, directory string) error {
 		if !info.IsDir() {
 			return fmt.Errorf("private directory %s must be a directory, not a symbolic link or file", path)
 		}
+		if index == 0 {
+			if path, err = filepath.EvalSymlinks(path); err != nil {
+				return err
+			}
+		}
 		if err := Protect(path); err != nil {
 			return err
 		}

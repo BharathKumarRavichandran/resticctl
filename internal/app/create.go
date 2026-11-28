@@ -29,11 +29,8 @@ func CreateProfile(configDir, name string) (profilePath, privatePath string, err
 			return "", "", fmt.Errorf("cannot inspect profile path %s: %w", path, statErr)
 		}
 	}
-	if err := os.MkdirAll(profilesDir, 0o700); err != nil {
-		return "", "", fmt.Errorf("cannot create profile directory: %w", err)
-	}
-	if err := securefile.Protect(profilesDir); err != nil {
-		return "", "", fmt.Errorf("cannot protect profile directory: %w", err)
+	if err := securefile.MakePrivateDir(profilesDir, profilesDir); err != nil {
+		return "", "", fmt.Errorf("cannot create private profile directory: %w", err)
 	}
 
 	profileTemplate, err := templateFiles.ReadFile("templates/profile.json")

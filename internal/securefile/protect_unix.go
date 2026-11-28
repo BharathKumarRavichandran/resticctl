@@ -2,16 +2,30 @@
 
 package securefile
 
-import "os"
+import (
+	"errors"
+	"fmt"
+	"os"
+	"syscall"
+)
 
-// Protect restricts a file or directory to its owner.
+// Protect restricts path to its owner. It changes the opened file rather than
+// the path, so a symbolic link cannot redirect the change to another file.
 func Protect(path string) error {
-	info, err := os.Stat(path)
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return fmt.Errorf("refusing to protect a symbolic link: %s", path)
+	}
 	if err != nil {
 		return err
 	}
-	if info.IsDir() {
-		return os.Chmod(path, 0o700)
+	info, err := file.Stat()
+	if err != nil {
+		return errors.Join(err, file.Close())
 	}
-	return os.Chmod(path, 0o600)
+	mode := os.FileMode(0o600)
+	if info.IsDir() {
+		mode = 0o700
+	}
+	return errors.Join(file.Chmod(mode), file.Close())
 }
