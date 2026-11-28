@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -69,8 +70,28 @@ func TestStreamCancelsIdleProducerAfterResticFailure(t *testing.T) {
 
 func TestStreamCancellationPreservesCleanupFailure(t *testing.T) {
 	cleanupErr := errors.New("failed to terminate producer")
-	err := withoutStreamCancellation(errors.Join(context.Canceled, cleanupErr))
+	err := withoutCancellation(errors.Join(context.Canceled, cleanupErr))
 	if errors.Is(err, context.Canceled) || !errors.Is(err, cleanupErr) {
 		t.Fatalf("producer cleanup error = %v", err)
+	}
+}
+
+func TestFinalStatusAfterSignalReportsOnlyNonCancellationErrors(t *testing.T) {
+	cleanupErr := errors.New("cannot remove temporary password file")
+	for _, test := range []struct {
+		err  error
+		want string
+	}{
+		{context.Canceled, ""},
+		{fmt.Errorf("copy target a: %w", context.Canceled), ""},
+		{errors.Join(context.Canceled, cleanupErr), "resticctl: cannot remove temporary password file\n"},
+	} {
+		var stderr bytes.Buffer
+		if status := finalStatus(1, test.err, 130, &stderr); status != 130 {
+			t.Fatalf("status = %d", status)
+		}
+		if stderr.String() != test.want {
+			t.Errorf("finalStatus(%v) stderr = %q, want %q", test.err, stderr.String(), test.want)
+		}
 	}
 }

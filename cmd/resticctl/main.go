@@ -86,23 +86,32 @@ func (runner *applicationRunner) RunStream(ctx context.Context, config restic.Co
 		},
 	)
 	if consumerErr != nil && ctx.Err() == nil {
-		return result, errors.Join(consumerErr, withoutStreamCancellation(producerErr))
+		return result, errors.Join(consumerErr, withoutCancellation(producerErr))
 	}
 	return result, err
 }
 
-// Internal producer cancellation must not turn a Restic failure into a cancelled run.
-func withoutStreamCancellation(err error) error {
-	if err == context.Canceled {
+// withoutCancellation drops context cancellation while keeping errors joined
+// with it, such as a failure to remove a temporary password file.
+func withoutCancellation(err error) error {
+	switch wrapped := err.(type) {
+	case nil:
 		return nil
-	}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		causes := joined.Unwrap()
+	case interface{ Unwrap() []error }:
+		causes := wrapped.Unwrap()
 		remaining := make([]error, len(causes))
 		for index, cause := range causes {
-			remaining[index] = withoutStreamCancellation(cause)
+			remaining[index] = withoutCancellation(cause)
 		}
 		return errors.Join(remaining...)
+	case interface{ Unwrap() error }:
+		if withoutCancellation(wrapped.Unwrap()) == nil {
+			return nil
+		}
+		return err
+	}
+	if errors.Is(err, context.Canceled) {
+		return nil
 	}
 	return err
 }
@@ -130,6 +139,9 @@ func buildVersion() string {
 
 func finalStatus(status int, err error, signalCode int32, stderr io.Writer) int {
 	if signalCode != 0 {
+		if remaining := withoutCancellation(err); remaining != nil {
+			fmt.Fprintf(stderr, "resticctl: %v\n", remaining)
+		}
 		return int(signalCode)
 	}
 	if err != nil {
