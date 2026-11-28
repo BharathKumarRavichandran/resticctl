@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 )
 
+var syncDirectory = syncParent
+
 // WriteAtomic replaces path with private file contents from the same directory.
 func WriteAtomic(path string, data []byte) (err error) {
 	temporary, err := CreateTemp(filepath.Dir(path), ".resticctl-*")
@@ -31,8 +33,8 @@ func WriteAtomic(path string, data []byte) (err error) {
 		return fmt.Errorf("cannot replace %s: %w", path, err)
 	}
 	published = true
-	if err := syncParent(path); err != nil {
-		return fmt.Errorf("cannot sync parent directory for %s: %w", path, err)
+	if err := syncDirectory(path); err != nil {
+		return fmt.Errorf("replaced %s, but the change may not survive a crash because its directory cannot be synced: %w", path, err)
 	}
 	return nil
 }

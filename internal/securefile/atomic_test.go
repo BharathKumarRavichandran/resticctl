@@ -1,9 +1,11 @@
 package securefile
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -45,5 +47,19 @@ func TestWriteAtomicCleansTemporaryFileWhenReplacementFails(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].Name() != "existing-directory" || !entries[0].IsDir() {
 		t.Fatalf("failed replacement left temporary data or changed destination: %v", entries)
+	}
+}
+
+func TestWriteAtomicReportsUnsyncedDirectoryAsReplaced(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	original := syncDirectory
+	syncDirectory = func(string) error { return errors.New("input/output error") }
+	t.Cleanup(func() { syncDirectory = original })
+	err := WriteAtomic(path, []byte("new"))
+	if err == nil || !strings.Contains(err.Error(), "replaced "+path) {
+		t.Fatalf("error = %v, want it to say the file was replaced", err)
+	}
+	if data, readErr := os.ReadFile(path); readErr != nil || string(data) != "new" {
+		t.Fatalf("content = %q, %v", data, readErr)
 	}
 }
