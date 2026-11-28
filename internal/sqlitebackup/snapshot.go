@@ -49,8 +49,10 @@ func Create(ctx context.Context, sourcePath, destination string) (finalErr error
 	}
 	defer func() {
 		if finalErr != nil {
-			if removeErr := os.Remove(destination); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-				finalErr = errors.Join(finalErr, fmt.Errorf("cannot remove incomplete SQLite snapshot %s: %w", destination, removeErr))
+			for _, path := range []string{destination, destination + "-wal", destination + "-shm"} {
+				if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+					finalErr = errors.Join(finalErr, fmt.Errorf("cannot remove incomplete SQLite snapshot %s: %w", path, removeErr))
+				}
 			}
 		}
 	}()
@@ -89,6 +91,11 @@ func Create(ctx context.Context, sourcePath, destination string) (finalErr error
 	}); err != nil {
 		return fmt.Errorf("cannot snapshot SQLite database %s: %w", sourcePath, err)
 	}
+	// The copy inherits a WAL source's journal mode, and opening a WAL database
+	// creates -wal and -shm files that would be staged alongside the snapshot.
+	if err := useRollbackJournal(ctx, destinationURI); err != nil {
+		return fmt.Errorf("cannot finalize SQLite snapshot %s: %w", destination, err)
+	}
 
 	snapshotURI, err := sqliteURI(destination, "mode=ro")
 	if err != nil {
@@ -122,6 +129,19 @@ func Create(ctx context.Context, sourcePath, destination string) (finalErr error
 		return fmt.Errorf("cannot protect SQLite snapshot %s: %w", destination, err)
 	}
 	return nil
+}
+
+func useRollbackJournal(ctx context.Context, uri string) error {
+	database, err := sql.Open("sqlite", uri)
+	if err != nil {
+		return err
+	}
+	var mode string
+	err = database.QueryRowContext(ctx, "PRAGMA journal_mode=DELETE").Scan(&mode)
+	if err == nil && mode != "delete" {
+		err = fmt.Errorf("journal mode is %s", mode)
+	}
+	return errors.Join(err, database.Close())
 }
 
 func stepBackup(ctx context.Context, backup *modernsqlite.Backup) error {
