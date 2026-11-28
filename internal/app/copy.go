@@ -46,7 +46,7 @@ func Copy(ctx context.Context, runner CopyRunner, backupProfile profile.Profile,
 		if err := initializeCopyDestination(ctx, runner, config, target, dryRun); err != nil {
 			runErr = err
 		} else if dryRun {
-			runErr = nil
+			runErr = runHooks(ctx, runner, "copy-run-after", target.RunAfter)
 		} else {
 			arguments := copyArguments(backupProfile, target)
 			runErr = applyResticExitPolicy(ctx, backupProfile, runner.Copy(ctx, config, arguments))

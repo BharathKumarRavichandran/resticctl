@@ -133,12 +133,16 @@ func (service *Service) actionWorkflow(configDir string, runner Runner, configur
 			}
 		}
 		return func(ctx context.Context) error {
+			var failures []error
 			for _, name := range targets {
 				if err := service.copyTarget(ctx, configDir, capable, configured, name, dryRun, output); err != nil {
-					return fmt.Errorf("copy target %s: %w", name, err)
+					failures = append(failures, fmt.Errorf("copy target %s: %w", name, err))
+					if ctx.Err() != nil {
+						break
+					}
 				}
 			}
-			return nil
+			return errors.Join(failures...)
 		}, nil
 	default:
 		return nil, fmt.Errorf("unsupported managed action %q", action)

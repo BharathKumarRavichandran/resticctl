@@ -552,3 +552,35 @@ func TestRecordedResticRejectsReservedArgumentBeforeLockRecovery(t *testing.T) {
 		t.Fatal("repository lock recovery ran for rejected arguments")
 	}
 }
+
+type failingDestinationRunner struct {
+	recordingRunner
+	failing   string
+	attempted []string
+}
+
+func (runner *failingDestinationRunner) Copy(_ context.Context, config restic.CopyConfig, _ []string) error {
+	runner.attempted = append(runner.attempted, config.Destination.Repository)
+	if config.Destination.Repository == runner.failing {
+		return errors.New("destination unreachable")
+	}
+	return nil
+}
+
+func TestCopyBatchAttemptsEveryTargetAfterFailure(t *testing.T) {
+	directory := t.TempDir()
+	runner := &failingDestinationRunner{failing: "local:a"}
+	service := NewService(func() (Runner, error) { return runner, nil }, time.Now)
+	configured := profile.Profile{Name: "example", Repository: "local:source",
+		Copies: map[string]profile.CopyTarget{"a": {Repository: "local:a"}, "b": {Repository: "local:b"}}}
+	if err := service.RunAction(context.Background(), directory, configured, "copy", false, false, io.Discard); err == nil {
+		t.Fatal("expected batch failure")
+	}
+	if !slices.Equal(runner.attempted, []string{"local:a", "local:b"}) {
+		t.Fatalf("attempted = %q", runner.attempted)
+	}
+	status, err := runstatus.LoadCopyTarget(directory, "example", "b")
+	if err != nil || status.State != "succeeded" {
+		t.Fatalf("target b status=%+v err=%v", status, err)
+	}
+}

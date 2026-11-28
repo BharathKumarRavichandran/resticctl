@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"resticctl/internal/profile"
@@ -101,5 +102,28 @@ func TestCopyTagScopingPreservesFlagLookingValues(t *testing.T) {
 		if !slices.Equal(args, []string{option, "--tag=literal", "--tag", "profile:home"}) {
 			t.Errorf("option=%s args=%v", option, args)
 		}
+	}
+}
+
+type copyHookRunner struct {
+	recordingRunner
+	hooks []string
+}
+
+func (runner *copyHookRunner) RunHook(_ context.Context, arguments []string) error {
+	runner.hooks = append(runner.hooks, strings.Join(arguments, " "))
+	return nil
+}
+
+func TestCopyDryRunRunsSuccessfulHookLifecycle(t *testing.T) {
+	runner := &copyHookRunner{}
+	configured := profile.Profile{Name: "example", Repository: "local:source", Copies: map[string]profile.CopyTarget{
+		"offsite": {Repository: "local:offsite", RunBefore: []profile.Hook{{Command: []string{"before"}}}, RunAfter: []profile.Hook{{Command: []string{"after"}}}, RunFinally: []profile.Hook{{Command: []string{"finally"}}}},
+	}}
+	if err := Copy(context.Background(), runner, configured, "offsite", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(runner.hooks, ","); got != "before,after,finally" {
+		t.Fatalf("hooks = %q", got)
 	}
 }
