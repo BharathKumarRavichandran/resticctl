@@ -29,6 +29,7 @@ func run() int {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	ignoreBrokenPipe()
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, handledSignals()...)
 	defer signal.Stop(signals)
