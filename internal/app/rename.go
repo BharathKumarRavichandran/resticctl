@@ -438,8 +438,10 @@ func applyRenameUpdates(configDir string, updates []renameUpdate) error {
 		return errors.Join(cause, rollbackErr)
 	}
 	for _, update := range updates {
-		if err := securefile.MakePrivateDir(configDir, filepath.Dir(update.destination)); err != nil {
-			return rollback(err)
+		if update.source != update.destination {
+			if err := securefile.MakePrivateDir(configDir, filepath.Dir(update.destination)); err != nil {
+				return rollback(err)
+			}
 		}
 		if update.moveOnly {
 			if err := os.Rename(update.source, update.destination); err != nil {

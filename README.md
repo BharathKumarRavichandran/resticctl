@@ -606,7 +606,9 @@ Renames a profile and updates local references to it. This includes conventional
 `<profile>.private.json` files, child profile parent references, group membership,
 run status, status history, monitoring files under `monitoring/<profile>/`,
 and installed schedules. Managed monitoring output paths and scheduler log paths
-follow the new name; explicitly configured outputs elsewhere keep their paths.
+follow the new name; explicitly configured outputs elsewhere keep their paths,
+but their status records and `resticctl_` samples are relabelled to the new
+name, replacing any stale samples already recorded under it.
 Historical event log entries retain their original identity. Other referenced private
 files keep their existing names. The command refuses to overwrite destination
 files or schedules; use
