@@ -95,7 +95,7 @@ func Load(configDir, name string) (Group, error) {
 	if err != nil {
 		return Group{}, fmt.Errorf("cannot load group file %s: %w", groupPath, err)
 	}
-	if err := rejectDuplicateFields(data); err != nil {
+	if err := profile.RejectDuplicateJSONKeys(data); err != nil {
 		return Group{}, fmt.Errorf("cannot load group %s: %w", groupPath, err)
 	}
 	var configured Group
@@ -155,38 +155,6 @@ func validate(configured Group, name string) error {
 		}
 		if scheduled.Prune && !managedaction.Action(action).Capabilities().Prune {
 			return fmt.Errorf("prune is only valid for a forget group schedule")
-		}
-	}
-	return nil
-}
-
-func rejectDuplicateFields(data []byte) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	token, err := decoder.Token()
-	if err != nil {
-		return err
-	}
-	if token != json.Delim('{') {
-		return errors.New("group must be a JSON object")
-	}
-	seen := make(map[string]struct{})
-	for decoder.More() {
-		token, err := decoder.Token()
-		if err != nil {
-			return err
-		}
-		key, ok := token.(string)
-		if !ok {
-			return errors.New("group field name is not a string")
-		}
-		normalized := strings.ToLower(key)
-		if _, exists := seen[normalized]; exists {
-			return fmt.Errorf("duplicate JSON field %q", key)
-		}
-		seen[normalized] = struct{}{}
-		var value json.RawMessage
-		if err := decoder.Decode(&value); err != nil {
-			return err
 		}
 	}
 	return nil

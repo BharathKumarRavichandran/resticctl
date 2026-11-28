@@ -132,7 +132,7 @@ func readStrictJSONFile(path, label string) ([]byte, os.FileInfo, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := rejectDuplicateJSONKeys(data); err != nil {
+	if err := RejectDuplicateJSONKeys(data); err != nil {
 		return nil, nil, fmt.Errorf("cannot load %s %s: %w", label, path, err)
 	}
 	return data, info, nil
@@ -153,7 +153,9 @@ func decodeStrictJSON(data []byte, destination any) error {
 	return nil
 }
 
-func rejectDuplicateJSONKeys(data []byte) error {
+// RejectDuplicateJSONKeys rejects keys that encoding/json would decode into
+// the same field.
+func RejectDuplicateJSONKeys(data []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	var walk func() error
 	walk = func() error {
