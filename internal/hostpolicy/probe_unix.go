@@ -17,7 +17,7 @@ func (systemProbe) ProcessActive(pid int) (bool, error) {
 	if err == nil || errors.Is(err, syscall.EPERM) {
 		return true, nil
 	}
-	if errors.Is(err, syscall.ESRCH) {
+	if errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.ESRCH) {
 		return false, nil
 	}
 	return false, err
