@@ -28,7 +28,7 @@ func IsReservedCommandOption(argument, command string) bool {
 			}
 		}
 	}
-	for _, option := range []string{"--repo", "--repository", "--repository-file", "--password", "--password-file", "--password-command", "--insecure-no-password", "--from-repo", "--from-repository-file", "--from-password-file", "--from-password-command", "--from-insecure-no-password"} {
+	for _, option := range []string{"--repo", "--repository", "--repository-file", "--password", "--password-file", "--password-command", "--insecure-no-password", "--from-repo", "--from-repository-file", "--from-password-file", "--from-password-command", "--from-insecure-no-password", "--repo2", "--repository-file2", "--password-file2", "--password-command2"} {
 		if argument == option || strings.HasPrefix(argument, option+"=") {
 			return true
 		}

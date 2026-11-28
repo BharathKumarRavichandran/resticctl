@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -55,6 +56,26 @@ func TestRunHelpShowsHelp(t *testing.T) {
 		status, err := runForTest(context.Background(), []string{"run", flag}, &stdout, &stderr)
 		if status != 0 || err != nil || !strings.Contains(stdout.String(), "Repository and password flags are managed by resticctl") {
 			t.Errorf("run %s: status=%d err=%v stdout=%q", flag, status, err, stdout.String())
+		}
+	}
+}
+
+func TestRunRejectsSecondaryRepositoryFlags(t *testing.T) {
+	directory := t.TempDir()
+	writeCLIProfile(t, directory)
+	for _, argument := range []string{"--repo2=/attacker", "--repository-file2=/tmp/r", "--password-file2=/tmp/p", "--password-command2=sh -c id"} {
+		runner := &recordingRunner{}
+		cli := newTestCommandLine(io.Discard, io.Discard)
+		cli.service.NewRunner = func() (app.Runner, error) { return runner, nil }
+		status, err := cli.run(context.Background(), []string{"--config-dir", directory, "run", "example", "copy", argument})
+		if err == nil || status == 0 {
+			t.Errorf("%s accepted: status=%d runs=%v", argument, status, runner.runs)
+			continue
+		}
+		for _, run := range runner.runs {
+			if slices.Contains(run.arguments, argument) {
+				t.Errorf("%s reached restic: %v", argument, run.arguments)
+			}
 		}
 	}
 }
