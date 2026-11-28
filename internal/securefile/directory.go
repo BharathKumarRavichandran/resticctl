@@ -9,7 +9,7 @@ import (
 )
 
 // MakePrivateDir creates and protects a directory tree below root without
-// following symbolic links within the tree.
+// following symbolic links within the tree. Root itself may be a symbolic link.
 func MakePrivateDir(root, directory string) error {
 	relative, err := filepath.Rel(root, directory)
 	if err != nil {
@@ -29,11 +29,15 @@ func MakePrivateDir(root, directory string) error {
 			paths = append(paths, path)
 		}
 	}
-	for _, path := range paths {
+	for index, path := range paths {
 		if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
-		info, err := os.Lstat(path)
+		inspect := os.Lstat
+		if index == 0 {
+			inspect = os.Stat
+		}
+		info, err := inspect(path)
 		if err != nil {
 			return err
 		}
