@@ -222,7 +222,7 @@ func (manager Manager) installSpec(ctx context.Context, spec Spec) (State, error
 			return State{}, err
 		}
 	} else if backend == BackendSystemd {
-		state.JobFile = filepath.Join(manager.systemdDir(state), nativeID(state)+".timer")
+		state.JobFile = filepath.Join(manager.systemdDir(state), systemdUnitID(state)+".timer")
 	} else if backend == BackendWindows {
 		state.JobFile = filepath.Join(configDir, "schedules", nativeID(state)+".xml")
 	}

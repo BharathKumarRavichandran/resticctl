@@ -20,6 +20,11 @@ func nativeID(state State) string {
 	return "resticctl-" + state.Action + "-" + targetIdentity(state)
 }
 
+// systemdUnitID escapes '+' as systemd-escape does; unit names cannot contain it.
+func systemdUnitID(state State) string {
+	return strings.ReplaceAll(nativeID(state), "+", `\x2b`)
+}
+
 func (manager Manager) systemdDir(state State) string {
 	if state.Permission == PermissionSystem {
 		return manager.systemdSystemDir
@@ -98,7 +103,7 @@ func (manager Manager) renderSystemd(configDir string, state State, executable s
 		service.WriteString("StandardOutput=append:" + logPath + "\nStandardError=append:" + logPath + "\n")
 	}
 	var timer strings.Builder
-	timer.WriteString("[Unit]\nDescription=Timer for " + nativeID(state) + "\n[Timer]\n")
+	timer.WriteString("[Unit]\nDescription=Timer for " + systemdUnitID(state) + "\n[Timer]\n")
 	for _, expression := range state.Expressions {
 		calendar, err := cronToOnCalendar(expression)
 		if err != nil {
@@ -109,7 +114,7 @@ func (manager Manager) renderSystemd(configDir string, state State, executable s
 	if state.CatchUp {
 		timer.WriteString("Persistent=true\n")
 	}
-	timer.WriteString("Unit=" + nativeID(state) + ".service\n[Install]\nWantedBy=timers.target\n")
+	timer.WriteString("Unit=" + systemdUnitID(state) + ".service\n[Install]\nWantedBy=timers.target\n")
 	return []byte(service.String()), []byte(timer.String()), nil
 }
 
@@ -158,7 +163,7 @@ func (manager Manager) installSystemd(ctx context.Context, configDir string, sta
 func (manager Manager) removeSystemd(ctx context.Context, state *State) error {
 	base := strings.TrimSuffix(state.JobFile, ".timer")
 	if state.JobFile == "" {
-		base = filepath.Join(manager.systemdDir(*state), nativeID(*state))
+		base = filepath.Join(manager.systemdDir(*state), systemdUnitID(*state))
 	}
 	args := systemctlArguments(*state)
 	var cleanupErrors []error
