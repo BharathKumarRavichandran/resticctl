@@ -20,11 +20,45 @@ func Normalize(expression string) (string, error) {
 	if len(fields) != 5 {
 		return "", errors.New("schedule must be a five-field cron expression")
 	}
+	for index, field := range fields {
+		// The parser accepts Quartz '?', which crontab rejects.
+		if field == "?" {
+			fields[index] = "*"
+		}
+	}
+	fields[4] = portableSunday(fields[4])
 	normalized := strings.Join(fields, " ")
-	if _, err := parser.Parse(normalized); err != nil {
+	schedule, err := parser.Parse(normalized)
+	if err != nil {
 		return "", fmt.Errorf("invalid cron expression: %w", err)
 	}
+	if schedule.Next(neverFiresReference).IsZero() {
+		return "", errors.New("cron expression never fires")
+	}
 	return normalized, nil
+}
+
+// The parser searches five years ahead, which covers every leap day.
+var neverFiresReference = time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+// portableSunday rewrites day-of-week 7, which cron and launchd accept as
+// Sunday, to 0, the only form the parser accepts.
+func portableSunday(field string) string {
+	items := strings.Split(field, ",")
+	for index, item := range items {
+		switch {
+		case item == "7":
+			items[index] = "0"
+		case strings.HasSuffix(item, "-7") && !strings.Contains(item, "/"):
+			start := strings.TrimSuffix(item, "-7")
+			if start == "7" {
+				items[index] = "0"
+			} else {
+				items[index] = start + "-6,0"
+			}
+		}
+	}
+	return strings.Join(items, ",")
 }
 
 func expandAlias(expression string) string {
