@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"resticctl/internal/configlock"
 	"resticctl/internal/securefile"
@@ -31,6 +32,9 @@ func (manager Manager) renderCron(state State, executable, configDir string) ([]
 	if state.CronFile != "" && state.Permission == PermissionSystem {
 		if state.User == "" {
 			return nil, errors.New("system crontab requires --user")
+		}
+		if strings.ContainsFunc(state.User, unicode.IsSpace) || strings.HasPrefix(state.User, "#") {
+			return nil, errors.New("system crontab user must be a single account name")
 		}
 		user = " " + state.User
 	}

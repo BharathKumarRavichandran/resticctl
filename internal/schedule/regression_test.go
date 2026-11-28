@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -42,5 +43,22 @@ func TestSystemdGroupUnitNameIsValid(t *testing.T) {
 	valid := regexp.MustCompile(`^[A-Za-z0-9:_.\\-]+\.timer$`)
 	if unit := filepath.Base(state.JobFile); !valid.MatchString(unit) {
 		t.Fatalf("systemd unit name %q contains characters systemd rejects", unit)
+	}
+}
+
+func TestSystemCronFileRejectsUserWithWhitespace(t *testing.T) {
+	directory := t.TempDir()
+	noPath := ""
+	manager := NewManager(WithPlatform("linux", 1000), WithExecutor(&fakeExecutor{}))
+	state, err := manager.InstallSpec(context.Background(), Spec{Name: "home", Action: ActionBackup, ConfigDir: directory,
+		Executable: filepath.Join(directory, "resticctl"), Backend: BackendCron, Expressions: []string{"0 2 * * *"},
+		CronFile: filepath.Join(directory, "system.cron"), Permission: PermissionSystem,
+		User: "root /bin/sh -c id #", EnvironmentPath: &noPath, Enabled: true, Start: true, DryRun: true})
+	if err == nil {
+		for _, line := range strings.Split(state.Rendered, "\n") {
+			if strings.HasPrefix(line, "0 2 * * *") {
+				t.Fatalf("user column injected a command into the system crontab: %q", line)
+			}
+		}
 	}
 }
