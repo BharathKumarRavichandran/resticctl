@@ -38,14 +38,20 @@ func (manager Manager) renderCron(state State, executable, configDir string) ([]
 		}
 		user = " " + state.User
 	}
+	// Cron has no separate activation step, so a job installed without
+	// enabling or starting it stays in the managed block as comments.
+	prefix := ""
+	if !state.Enabled || !state.Start {
+		prefix = cronDisabledPrefix
+	}
 	begin, end := cronMarkers(targetIdentity(state), state.Action)
 	var b strings.Builder
 	b.WriteString(begin + "\n")
 	for _, expression := range state.Expressions {
-		fmt.Fprintf(&b, "%s%s %s\n", expression, user, command)
+		fmt.Fprintf(&b, "%s%s%s %s\n", prefix, expression, user, command)
 	}
 	if state.CatchUp {
-		fmt.Fprintf(&b, "@reboot%s %s\n", user, command)
+		fmt.Fprintf(&b, "%s@reboot%s %s\n", prefix, user, command)
 	}
 	b.WriteString(end + "\n")
 	return []byte(b.String()), nil

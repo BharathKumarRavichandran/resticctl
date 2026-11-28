@@ -174,7 +174,10 @@ func cronJobDefinition(content string, state State) (string, error) {
 	return definition.String(), nil
 }
 
+const cronDisabledPrefix = "# disabled: "
+
 func matchesExpression(line string, expressions []string) bool {
+	line = strings.TrimPrefix(line, cronDisabledPrefix)
 	for _, expression := range expressions {
 		if strings.HasPrefix(line, expression+" ") {
 			return true

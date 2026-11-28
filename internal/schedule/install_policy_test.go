@@ -2,6 +2,7 @@ package schedule
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,5 +112,42 @@ func TestInstallResolvesRelativeLogPath(t *testing.T) {
 	}
 	if state.Log != want || !strings.Contains(state.Rendered, "StandardOutput=append:"+want+"\n") {
 		t.Fatalf("log = %q, want %q:\n%s", state.Log, want, state.Rendered)
+	}
+}
+
+func TestCronInactiveJobIsInstalledCommentedOut(t *testing.T) {
+	for _, test := range []struct {
+		name           string
+		enabled, start bool
+	}{
+		{"no enable", false, false},
+		{"no start", true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			directory := t.TempDir()
+			executor := &fakeExecutor{}
+			manager := NewManager(WithPlatform("linux", 1000), WithExecutor(executor))
+			spec := installTestSpec(directory, BackendCron)
+			spec.Enabled, spec.Start, spec.CatchUp = test.enabled, test.start, true
+			state, err := manager.InstallSpec(context.Background(), spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, line := range strings.Split(executor.crontab, "\n") {
+				if line != "" && !strings.HasPrefix(line, "#") {
+					t.Fatalf("inactive job has an active cron line %q:\n%s", line, executor.crontab)
+				}
+			}
+			if !strings.Contains(executor.crontab, "\n# disabled: 0 2 * * * ") || !strings.Contains(executor.crontab, "\n# disabled: @reboot ") {
+				t.Fatalf("inactive job lines are missing:\n%s", executor.crontab)
+			}
+			if err := manager.Verify(context.Background(), state); err != nil {
+				t.Fatalf("inactive job reported drift: %v", err)
+			}
+			executor.crontab = strings.ReplaceAll(executor.crontab, "# disabled: ", "")
+			if err := manager.Verify(context.Background(), state); !errors.Is(err, ErrDrift) {
+				t.Fatalf("re-enabled crontab line was not reported as drift: %v", err)
+			}
+		})
 	}
 }

@@ -920,6 +920,9 @@ as the installing user, so they reject `--permission system` and `--user`.
 `--no-start` and `--no-enable` control activation where the backend separates
 installation from activation. A launchd job installed with `--no-enable` is
 marked `Disabled` so it is not loaded at login, and must also use `--no-start`.
+Cron has no separate activation step, so either flag installs the job's lines
+commented out with a `# disabled:` prefix; reinstall without the flags to
+activate it.
 Equivalent calendar expressions are installed once, day-of-week `7` means
 Sunday, and expressions that can never fire are rejected.
 
