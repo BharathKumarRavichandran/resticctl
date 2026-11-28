@@ -84,6 +84,9 @@ func removeCronFile(path, name, action string) error {
 
 func removeCronFileLocked(path, name, action string) error {
 	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
