@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
 	"os/exec"
 
 	"resticctl/internal/process"
@@ -16,24 +15,6 @@ var (
 	ErrNUL      = errors.New("secret contains a NUL byte")
 	ErrTooLarge = errors.New("secret exceeds 1 MiB")
 )
-
-// ReadFile reads a bounded secret file. The caller owns and should clear the result.
-func ReadFile(path string) ([]byte, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	data, readErr := io.ReadAll(io.LimitReader(file, MaximumBytes+1))
-	if err := errors.Join(readErr, file.Close()); err != nil {
-		clear(data)
-		return nil, err
-	}
-	if len(data) > MaximumBytes {
-		clear(data)
-		return nil, ErrTooLarge
-	}
-	return data, nil
-}
 
 // RunCommand captures bounded stdout from an argument-vector command and discards stderr.
 // The caller owns and should clear the result.

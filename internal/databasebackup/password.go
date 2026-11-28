@@ -9,6 +9,7 @@ import (
 
 	"resticctl/internal/profile"
 	"resticctl/internal/secretvalue"
+	"resticctl/internal/securefile"
 )
 
 const maximumPasswordBytes = secretvalue.MaximumBytes
@@ -21,9 +22,9 @@ func ResolvePassword(ctx context.Context, source profile.PasswordSource) (string
 		}
 		password = source.Value
 	} else if source.File != "" {
-		data, err := secretvalue.ReadFile(source.File)
+		data, err := securefile.ReadPrivate(source.File, "database password", maximumPasswordBytes)
 		if err != nil {
-			if errors.Is(err, secretvalue.ErrTooLarge) {
+			if errors.Is(err, securefile.ErrTooLarge) {
 				return "", errors.New("database password file exceeds 1 MiB")
 			}
 			return "", err

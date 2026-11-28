@@ -210,7 +210,19 @@ func (m MongoDB) Stage(ctx context.Context, runner Runner, directory string, env
 	defer os.RemoveAll(temporaryDump)
 	args := []string{db.Executable, "--out", temporaryDump}
 	if db.ConfigFile != "" {
-		args = append(args, "--config", db.ConfigFile)
+		// The config can hold a password, so mongodump reads a private copy
+		// taken through the handle that passed the ownership checks.
+		config, err := securefile.ReadPrivate(db.ConfigFile, "MongoDB config", maximumPasswordBytes)
+		if err != nil {
+			return fmt.Errorf("prepare MongoDB dump %s: %w", db.Name, err)
+		}
+		copied, err := securefile.WriteTemporary("", "resticctl-mongodb-*.yaml", config, 0)
+		clear(config)
+		if err != nil {
+			return fmt.Errorf("prepare MongoDB dump %s: %w", db.Name, err)
+		}
+		defer securefile.Remove(copied)
+		args = append(args, "--config", copied)
 	}
 	if db.Host != "" {
 		args = append(args, "--host", db.Host)

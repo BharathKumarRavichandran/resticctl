@@ -550,6 +550,9 @@ On Unix, password files, private override files, and profiles
 that contain inline secrets must be owned by the current user and inaccessible
 to group and other users. Public profiles without inline secrets may use normal
 read permissions. `resticctl create` uses mode `0600` for the files it creates.
+Password and MongoDB config files are checked and read through the same open
+file when they are used. Restic and `mongodump` then receive a private
+temporary copy, so a file replaced after the check is never used.
 
 ## Commands
 

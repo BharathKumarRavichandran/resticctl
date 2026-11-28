@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"resticctl/internal/profile"
+	"resticctl/internal/securefile"
 )
 
 func TestDatabasePasswordHelper(t *testing.T) {
@@ -30,8 +30,8 @@ func TestResolvePasswordRejectsOversizedCommandOutput(t *testing.T) {
 }
 
 func TestResolvePasswordReadsFileAndTrimsLineEnding(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "password")
-	if err := os.WriteFile(path, []byte("private\r\n"), 0o600); err != nil {
+	path, err := securefile.WriteTemporary(t.TempDir(), "password-*", []byte("private\r\n"), 0)
+	if err != nil {
 		t.Fatal(err)
 	}
 	password, err := ResolvePassword(context.Background(), profile.PasswordSource{File: path})
@@ -41,22 +41,22 @@ func TestResolvePasswordReadsFileAndTrimsLineEnding(t *testing.T) {
 }
 
 func TestResolvePasswordRejectsEmptyFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "password")
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
+	path, err := securefile.WriteTemporary(t.TempDir(), "password-*", nil, 0)
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, err := ResolvePassword(context.Background(), profile.PasswordSource{File: path})
+	_, err = ResolvePassword(context.Background(), profile.PasswordSource{File: path})
 	if err == nil || !strings.Contains(err.Error(), "empty") {
 		t.Fatalf("ResolvePassword() error = %v", err)
 	}
 }
 
 func TestResolvePasswordRejectsOversizedFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "password")
-	if err := os.WriteFile(path, []byte(strings.Repeat("x", maximumPasswordBytes+1)), 0o600); err != nil {
+	path, err := securefile.WriteTemporary(t.TempDir(), "password-*", []byte(strings.Repeat("x", maximumPasswordBytes+1)), 0)
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, err := ResolvePassword(context.Background(), profile.PasswordSource{File: path})
+	_, err = ResolvePassword(context.Background(), profile.PasswordSource{File: path})
 	if err == nil || !strings.Contains(err.Error(), "1 MiB") {
 		t.Fatalf("ResolvePassword() error = %v", err)
 	}

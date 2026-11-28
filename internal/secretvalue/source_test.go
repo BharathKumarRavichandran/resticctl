@@ -3,20 +3,8 @@ package secretvalue
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 )
-
-func TestReadFileRejectsOversizedSecret(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "secret")
-	if err := os.WriteFile(path, make([]byte, MaximumBytes+1), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReadFile(path); !errors.Is(err, ErrTooLarge) {
-		t.Fatalf("ReadFile() error = %v, want ErrTooLarge", err)
-	}
-}
 
 func TestRunCommandRejectsEmptyArguments(t *testing.T) {
 	if _, err := RunCommand(context.Background(), nil); err == nil {

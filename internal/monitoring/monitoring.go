@@ -354,7 +354,7 @@ func httpClient(timeout time.Duration, caFile string) (*http.Client, error) {
 }
 
 func readBounded(path string, limit int64) ([]byte, error) {
-	file, err := os.Open(path)
+	file, _, err := securefile.OpenRegular(path, "monitoring")
 	if err != nil {
 		return nil, err
 	}

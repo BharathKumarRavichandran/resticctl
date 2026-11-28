@@ -14,7 +14,17 @@ const maximumPasswordBytes = secretvalue.MaximumBytes
 
 func preparePasswordFile(ctx context.Context, config Config) (path string, temporary bool, err error) {
 	if config.PasswordFile != "" {
-		return config.PasswordFile, false, nil
+		// Copy through the checked handle so Restic cannot open a file swapped in
+		// after resticctl verified that only the current user can read it.
+		password, err := securefile.ReadPrivate(config.PasswordFile, "password", maximumPasswordBytes)
+		defer clear(password)
+		if errors.Is(err, securefile.ErrTooLarge) {
+			return "", false, errors.New("password file exceeds 1 MiB")
+		}
+		if err != nil {
+			return "", false, err
+		}
+		return writeTemporaryPassword(password)
 	}
 	if config.PasswordValue != "" {
 		password := []byte(config.PasswordValue)

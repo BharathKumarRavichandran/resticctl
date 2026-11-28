@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"unicode"
 )
@@ -114,12 +113,12 @@ func decodeStrict(path, label string, destination any) error {
 }
 
 func decodePrivateStrict(path, label string, destination any) error {
-	data, info, err := readStrictJSONFile(path, label)
+	data, notPrivate, err := readStrictJSONFile(path, label)
 	if err != nil {
 		return err
 	}
-	if err := ensureFileSecurity(info, path, label); err != nil {
-		return err
+	if notPrivate != nil {
+		return notPrivate
 	}
 	if err := decodeStrictJSON(data, destination); err != nil {
 		return fmt.Errorf("cannot load %s %s: %w", label, path, err)
@@ -127,15 +126,15 @@ func decodePrivateStrict(path, label string, destination any) error {
 	return nil
 }
 
-func readStrictJSONFile(path, label string) ([]byte, os.FileInfo, error) {
-	data, info, err := readRegularFile(path, label)
+func readStrictJSONFile(path, label string) (data []byte, notPrivate error, err error) {
+	data, notPrivate, err = readRegularFile(path, label)
 	if err != nil {
 		return nil, nil, err
 	}
 	if err := RejectDuplicateJSONKeys(data); err != nil {
 		return nil, nil, fmt.Errorf("cannot load %s %s: %w", label, path, err)
 	}
-	return data, info, nil
+	return data, notPrivate, nil
 }
 
 func decodeStrictJSON(data []byte, destination any) error {

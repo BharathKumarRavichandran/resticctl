@@ -12,6 +12,7 @@ import (
 	"resticctl/internal/process"
 	"resticctl/internal/profile"
 	"resticctl/internal/restic"
+	"resticctl/internal/securefile"
 )
 
 type integrationRunner struct {
@@ -50,8 +51,8 @@ func TestRealResticEncryptedBackupAndRestore(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ordinary, "file.txt"), []byte("ordinary data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	passwordFile := filepath.Join(directory, "password")
-	if err := os.WriteFile(passwordFile, []byte("test-password\n"), 0o600); err != nil {
+	passwordFile, err := securefile.WriteTemporary(directory, "password-*", []byte("test-password\n"), 0)
+	if err != nil {
 		t.Fatal(err)
 	}
 	backupProfile := profile.Profile{

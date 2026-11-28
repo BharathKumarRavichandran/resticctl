@@ -365,7 +365,7 @@ func resolveDocument(configDir, name string, chain []string) (map[string]json.Ra
 		}
 	}
 	path := filepath.Join(configDir, name+".json")
-	data, info, err := readStrictJSONFile(path, "profile")
+	data, notPrivate, err := readStrictJSONFile(path, "profile")
 	if err != nil {
 		if len(chain) > 0 {
 			return nil, fmt.Errorf("cannot load parent profile %q: %w", name, err)
@@ -381,8 +381,8 @@ func resolveDocument(configDir, name string, chain []string) (map[string]json.Ra
 		return nil, fmt.Errorf("invalid profile %s: %w", name, err)
 	}
 	if validated.containsInlineSecrets() {
-		if err := ensureFileSecurity(info, path, "profile containing secrets"); err != nil {
-			return nil, err
+		if notPrivate != nil {
+			return nil, fmt.Errorf("profile containing secrets: %w", notPrivate)
 		}
 	}
 	if err := validateConfiguredDatabases(validated.SQLiteDatabases); err != nil {

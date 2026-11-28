@@ -219,16 +219,58 @@ func TestPostgreSQLCanRequirePrimary(t *testing.T) {
 	}
 }
 
+type configCapturingRunner struct {
+	fakeRunner
+	config []byte
+}
+
+func (r *configCapturingRunner) RunDatabase(ctx context.Context, args []string, env map[string]string, cwd string) error {
+	if index := slices.Index(args, "--config"); index >= 0 {
+		r.config, _ = os.ReadFile(args[index+1])
+	}
+	return r.fakeRunner.RunDatabase(ctx, args, env, cwd)
+}
+
 func TestMongoDBStagesLocalSocketConfiguration(t *testing.T) {
-	runner := &fakeRunner{}
+	runner := &configCapturingRunner{}
 	directory := t.TempDir()
-	db := profile.MongoDBDatabase{Name: "events", Database: "events", Host: "/var/run/mongodb/mongodb.sock", Executable: "mongodump", ConfigFile: "/private/mongo.yml", Args: []string{"--oplog"}}
+	configFile, err := securefile.WriteTemporary(t.TempDir(), "mongo-*.yml", []byte("password: secret\n"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := profile.MongoDBDatabase{Name: "events", Database: "events", Host: "/var/run/mongodb/mongodb.sock", Executable: "mongodump", ConfigFile: configFile, Args: []string{"--oplog"}}
 	if err := (MongoDB{Database: db}).Stage(context.Background(), runner, directory, nil); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"mongodump", "--out", runner.calls[0].args[2], "--config", "/private/mongo.yml", "--host", "/var/run/mongodb/mongodb.sock", "--db", "events", "--oplog"}
-	if len(runner.calls) != 1 || !slices.Equal(runner.calls[0].args, want) {
+	if len(runner.calls) != 1 {
 		t.Fatalf("calls = %#v", runner.calls)
+	}
+	args := runner.calls[0].args
+	copied := args[4]
+	want := []string{"mongodump", "--out", args[2], "--config", copied, "--host", "/var/run/mongodb/mongodb.sock", "--db", "events", "--oplog"}
+	if !slices.Equal(args, want) || copied == configFile {
+		t.Fatalf("args = %q", args)
+	}
+	if string(runner.config) != "password: secret\n" {
+		t.Fatalf("mongodump read config %q", runner.config)
+	}
+	if _, err := os.Stat(copied); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("private config copy was not removed: %v", err)
+	}
+}
+
+func TestMongoDBRejectsSharedConfigFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes do not control Windows ACLs")
+	}
+	configFile := filepath.Join(t.TempDir(), "mongo.yml")
+	if err := os.WriteFile(configFile, []byte("password: secret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeRunner{}
+	db := profile.MongoDBDatabase{Name: "events", Database: "events", Executable: "mongodump", ConfigFile: configFile}
+	if err := (MongoDB{Database: db}).Stage(context.Background(), runner, t.TempDir(), nil); err == nil || len(runner.calls) != 0 {
+		t.Fatalf("shared config accepted: err=%v calls=%d", err, len(runner.calls))
 	}
 }
 

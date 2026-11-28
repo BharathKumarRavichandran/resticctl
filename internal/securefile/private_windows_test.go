@@ -1,28 +1,24 @@
 //go:build windows
 
-package profile
+package securefile
 
 import (
-	"os"
 	"testing"
 
 	"golang.org/x/sys/windows"
-	"resticctl/internal/securefile"
 )
 
-func TestEnsureFileSecurityRequiresOwnerOnlyProtectedDACL(t *testing.T) {
-	path, err := securefile.WriteTemporary(t.TempDir(), "credentials-*.json", []byte("secret"), 0)
+func TestOpenPrivateRequiresOwnerOnlyProtectedDACL(t *testing.T) {
+	path, err := WriteTemporary(t.TempDir(), "credentials-*.json", []byte("secret"), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer securefile.Remove(path)
-	info, err := os.Stat(path)
+	defer Remove(path)
+	file, _, err := OpenPrivate(path, "credentials")
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ensureFileSecurity(info, path, "credentials"); err != nil {
 		t.Fatalf("owner-only DACL rejected: %v", err)
 	}
+	file.Close()
 
 	everyone, err := windows.CreateWellKnownSid(windows.WinWorldSid)
 	if err != nil {
@@ -42,7 +38,8 @@ func TestEnsureFileSecurityRequiresOwnerOnlyProtectedDACL(t *testing.T) {
 	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := ensureFileSecurity(info, path, "credentials"); err == nil {
+	if file, _, err := OpenPrivate(path, "credentials"); err == nil {
+		file.Close()
 		t.Fatal("credential file accessible by Everyone was accepted")
 	}
 }
