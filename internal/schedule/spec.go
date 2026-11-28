@@ -2,6 +2,8 @@ package schedule
 
 import (
 	"errors"
+	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -70,6 +72,36 @@ func (spec Spec) validatePolicy() error {
 		return errors.New("lock wait requires lock mode wait")
 	}
 	return nil
+}
+
+// systemdUserName matches the portable account names systemd accepts for User=.
+var systemdUserName = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_-]*\$?|[0-9]+)$`)
+
+// validatePrincipal rejects principals the backend cannot express, which it
+// would otherwise silently replace with the installing user.
+func (spec Spec) validatePrincipal(backend string) error {
+	permission := defaultString(spec.Permission, PermissionUser)
+	userCrontab := backend == BackendCron && spec.CronFile == ""
+	switch {
+	case permission == PermissionLoggedOn && backend != BackendWindows:
+		return fmt.Errorf("permission %s is only supported by Windows Task Scheduler", permission)
+	case permission == PermissionSystem && (backend == BackendLaunchd || userCrontab):
+		return fmt.Errorf("%s cannot run a system schedule; use systemd, Task Scheduler, or --crontab-file", backendLabel(backend, userCrontab))
+	case spec.User != "" && (backend == BackendLaunchd || userCrontab):
+		return fmt.Errorf("%s always runs as the installing user; --user is not supported", backendLabel(backend, userCrontab))
+	case spec.User != "" && backend == BackendSystemd && permission != PermissionSystem:
+		return errors.New("systemd --user requires --permission system")
+	case spec.User != "" && backend == BackendSystemd && !systemdUserName.MatchString(spec.User):
+		return fmt.Errorf("systemd user %s is not a valid account name", quote(spec.User))
+	}
+	return nil
+}
+
+func backendLabel(backend string, userCrontab bool) string {
+	if userCrontab {
+		return "the user crontab"
+	}
+	return backend
 }
 
 type scheduleValueError struct{ field, value string }

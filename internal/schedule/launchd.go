@@ -116,6 +116,10 @@ func launchdPolicy(state State) string {
 		processType = "Background"
 	}
 	b.WriteString("<key>ProcessType</key><string>" + processType + "</string>\n")
+	// launchd loads every LaunchAgents plist at login unless it is disabled.
+	if !state.Enabled {
+		b.WriteString("<key>Disabled</key><true/>\n")
+	}
 	if state.Log != "" {
 		b.WriteString("<key>StandardOutPath</key><string>" + xmlText(state.Log) + "</string><key>StandardErrorPath</key><string>" + xmlText(state.Log) + "</string>\n")
 	}

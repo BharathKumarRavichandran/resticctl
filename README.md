@@ -912,8 +912,12 @@ On macOS, persistent plist files are installed as
 in the current user's crontab. `--crontab-file` targets an explicit file; with
 `--permission system`, each entry includes the required `--user` column.
 systemd supports user and system units, while Task Scheduler supports
-logged-on-user and system principals. `--no-start` and `--no-enable` control
-activation where the backend separates installation from activation.
+logged-on-user and system principals. launchd and the user crontab always run
+as the installing user, so they reject `--permission system` and `--user`.
+`--no-start` and `--no-enable` control activation where the backend separates
+installation from activation. A launchd job installed with `--no-enable` is
+marked `Disabled` so it is not loaded at login, and must also use `--no-start`.
+Equivalent calendar expressions are installed once.
 
 `--priority background`, `--log`, `--lock-mode wait --lock-wait <duration>`,
 `--require-network`, and `--require-ac-power` configure execution policy.

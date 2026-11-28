@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -161,17 +162,27 @@ func (manager Manager) installSpec(ctx context.Context, spec Spec) (State, error
 	if len(spec.Expressions) == 0 {
 		return State{}, errors.New("at least one calendar expression is required")
 	}
-	normalizedExpressions := make([]string, len(spec.Expressions))
+	normalizedExpressions := make([]string, 0, len(spec.Expressions))
 	for i, expression := range spec.Expressions {
-		normalizedExpressions[i], err = cronexpr.Normalize(expression)
+		normalizedExpression, err := cronexpr.Normalize(expression)
 		if err != nil {
 			return State{}, fmt.Errorf("calendar expression %d: %w", i+1, err)
+		}
+		// Equivalent expressions would start concurrent runs of the same action.
+		if !slices.Contains(normalizedExpressions, normalizedExpression) {
+			normalizedExpressions = append(normalizedExpressions, normalizedExpression)
 		}
 	}
 	normalized := normalizedExpressions[0]
 	backend, err = manager.resolveBackend(backend)
 	if err != nil {
 		return State{}, err
+	}
+	if err := spec.validatePrincipal(backend); err != nil {
+		return State{}, err
+	}
+	if backend == BackendLaunchd && !spec.Enabled && spec.Start {
+		return State{}, errors.New("launchd cannot start a disabled job; omit --no-enable or add --no-start")
 	}
 	if backend == BackendSystemd || backend == BackendLaunchd {
 		for i, expression := range normalizedExpressions {
@@ -195,6 +206,12 @@ func (manager Manager) installSpec(ctx context.Context, spec Spec) (State, error
 	if err != nil {
 		return State{}, fmt.Errorf("cannot resolve configuration directory: %w", err)
 	}
+	logPath := spec.Log
+	if logPath != "" {
+		if logPath, err = filepath.Abs(logPath); err != nil {
+			return State{}, fmt.Errorf("cannot resolve schedule log: %w", err)
+		}
+	}
 	var existing *State
 	if !spec.DryRun {
 		if installed, loadErr := LoadTargetAction(configDir, targetType, name, action); loadErr == nil {
@@ -212,7 +229,7 @@ func (manager Manager) installSpec(ctx context.Context, spec Spec) (State, error
 		TargetType: targetType, TargetName: targetName,
 		Installed: manager.now().UTC(), CatchUp: catchUp, Action: action, Prune: prune,
 		Expressions: normalizedExpressions, Permission: defaultString(spec.Permission, PermissionUser), CronFile: spec.CronFile,
-		User: spec.User, Priority: spec.Priority, Log: spec.Log, LockMode: spec.LockMode, LockWait: spec.LockWait,
+		User: spec.User, Priority: spec.Priority, Log: logPath, LockMode: spec.LockMode, LockWait: spec.LockWait,
 		Enabled: spec.Enabled, Start: spec.Start, Network: spec.Network, ACPower: spec.ACPower,
 		Executable: executable, EnvironmentPath: environmentPath,
 	}
