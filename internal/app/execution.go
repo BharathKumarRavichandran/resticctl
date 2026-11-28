@@ -257,29 +257,23 @@ func (service *Service) ScheduledRun(ctx context.Context, manager schedule.Manag
 	if err != nil || !due {
 		return due, err
 	}
-	entered := false
 	remote := actionIsRemote(backupProfile, action)
-	policyErr := service.Policy.Run(ctx, backupProfile.Runtime, true, remote, func(runCtx context.Context) error {
-		entered = true
-		return service.finishRecordedRun(runCtx, recorder, backupProfile, output, func(recordCtx context.Context) error {
-			runner, runnerErr := service.NewRunner()
-			if runnerErr != nil {
-				return runnerErr
+	return true, service.finishRecordedRun(ctx, recorder, backupProfile, output, func(recordCtx context.Context) error {
+		return service.Policy.Run(recordCtx, backupProfile.Runtime, true, remote, func(runCtx context.Context) error {
+			runner, err := service.NewRunner()
+			if err != nil {
+				return err
 			}
 			run, err := service.actionWorkflow(configDir, runner, backupProfile, action, false, state.Prune, output)
 			if err != nil {
 				return err
 			}
-			if err := service.recoverRepositoryLocks(recordCtx, runner, backupProfile, false); err != nil {
+			if err := service.recoverRepositoryLocks(runCtx, runner, backupProfile, false); err != nil {
 				return err
 			}
-			return run(recordCtx)
+			return run(runCtx)
 		})
 	})
-	if !entered {
-		policyErr = errors.Join(policyErr, recorder.Finish(policyErr, service.Now()))
-	}
-	return true, policyErr
 }
 
 func (service *Service) recordRun(ctx context.Context, configDir string, backupProfile profile.Profile, action string, output io.Writer, run func(context.Context) error) error {
